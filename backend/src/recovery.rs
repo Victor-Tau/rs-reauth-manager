@@ -250,6 +250,16 @@ pub async fn commit(
         .await
         .map_err(|_| fault("提交前读取账号状态失败，尚未提交工作区授权，请核对账号"))?;
     unchanged(&before, snapshot, &expected)?;
+    if facts.name.trim().is_empty() {
+        // CPR 的 host.auth.save 要求名称非空且最多 200 字节。
+        facts.name = facts
+            .email
+            .as_deref()
+            .filter(|email| email.len() <= 200)
+            .unwrap_or("OpenAI OAuth")
+            .to_owned();
+        expected["name"] = json!(&facts.name);
+    }
     let revision_before = credential.credential_revision;
     let payload = serde_json::to_vec(&AuthSaveRequest::Replace {
         account_id: id.into(),

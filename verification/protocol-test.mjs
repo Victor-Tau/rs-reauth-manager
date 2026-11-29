@@ -72,12 +72,14 @@ async function callback(meta, payload) {
     const a = accounts.find(a => a.id === data.account_id), old = credentials.get(a.id)
     assert.equal(a.enabled, a.id.startsWith('same_') && a.id !== 'same_disabled'); assert.equal(a.capacity.usedSlots, 0); assert.equal(data.credential_revision, revisions.get(a.id))
     for (const key of ['installation_id', 'transport', 'cookies', 'oauth_client_id', 'oauth_scope']) assert.deepEqual(data.facts.material[key], old.facts.material[key])
-    assert.equal(data.facts.email, old.facts.email); assert.equal(data.facts.upstream_user_id, old.facts.upstream_user_id); assert.equal(data.facts.name, old.facts.name)
+    assert.equal(data.facts.email, old.facts.email); assert.equal(data.facts.upstream_user_id, old.facts.upstream_user_id)
+    assert.ok(data.facts.name.trim() && Buffer.byteLength(data.facts.name) <= 200 && !/\p{Cc}/u.test(data.facts.name))
+    if (old.facts.name.trim()) assert.equal(data.facts.name, old.facts.name)
     assert.equal(data.facts.plan_type, a.id.startsWith('force_') || a.id.startsWith('same_') ? 'plus' : 'free'); assert.equal(data.facts.upstream_account_id, a.id.startsWith('same_') ? 'original-workspace' : a.id.startsWith('force_') ? 'alternate-workspace' : 'personal-workspace'); assert.equal(data.facts.material.refresh_token, 'fallback-private-rt')
     saves.push(a.id)
     if (a.id === 'same_conflict') return send({ type: 'error', id: meta.id, error: { code: 'conflict', send_state: 'not_sent', message: '数据已更新，请刷新后再操作' } })
     if (a.id === 'fb_save_failure' || a.id === 'same_review') return result(meta.id, {}, {})
-    a.accountId = data.facts.upstream_account_id; a.planType = data.facts.plan_type; a.status = 'normal'
+    a.accountId = data.facts.upstream_account_id; a.planType = data.facts.plan_type; a.name = data.facts.name; a.status = 'normal'
     if (a.id === 'same_quota') a.status = 'quota_exhausted'
     if (a.id === 'same_disabled') a.status = 'disabled'
     const revision = revisions.get(a.id) + 1; revisions.set(a.id, revision)
@@ -302,6 +304,21 @@ try {
     } else { assert.equal(job(id).status, 'review'); assert.equal(saves.length, beforeSave); assert.deepEqual(a, original) }
   }
   check('Verified original-workspace tokens write without disabling; subject must match the principal or previously saved ID token')
+  const longEmail = `same_long_email@${'a'.repeat(61)}.${'b'.repeat(61)}.${'c'.repeat(61)}.example.com`
+  for (const [id, initialName, email, expectedName] of [
+    ['same_unnamed', '', 'same_unnamed@example.com', 'same_unnamed@example.com'],
+    ['same_long_email', ' ', longEmail, 'OpenAI OAuth'],
+  ]) {
+    const a = fallbackAccount(id)
+    a.name = initialName; a.email = email; a.notes = `${email}----fixture-password----GEZDGNBVGY3TQOJQ`
+    const before = structuredClone(a), calls = [saves.length, disables.length, importUpdates.length]
+    await submit([id]); const done = await finish(id)
+    assert.equal(done.status, 'success', done.message)
+    assert.deepEqual(a, { ...before, name: expectedName, planType: 'plus', status: 'normal' })
+    assert.equal(credentials.get(id).facts.name, expectedName)
+    assert.deepEqual([saves.length, disables.length, importUpdates.length], [calls[0] + 1, calls[1], calls[2]])
+  }
+  check('Blank names use the account email or a bounded fallback in the same credential save')
   for (const [id, status, message] of [
     ['same_quota', 'success', /新授权已写回/],
     ['same_disabled', 'success', /新授权已写回/],
@@ -312,11 +329,16 @@ try {
     ['same_other_tokens', 'review', /回执格式不符.*读回的凭据或身份不一致/],
   ]) {
     const a = fallbackAccount(id); if (id === 'same_disabled') a.enabled = false
+    if (id === 'same_conflict' || id === 'same_lost_receipt') a.name = ''
     const attempts = saves.length
     await submit([id]); const done = await finish(id)
     assert.equal(done.status, status); assert.match(done.message, message)
     assert.deepEqual(done.workspaceChoices, [{ id: 'original-workspace' }, { id: 'alternate-workspace' }])
-    if (id === 'same_lost_receipt') assert.ok(done.logs.some(log => /宿主保存出错（fault）.*已读回核实/.test(log.message)))
+    if (id === 'same_conflict') { assert.equal(a.name, ''); assert.equal(revisions.get(id), 1) }
+    if (id === 'same_lost_receipt') {
+      assert.equal(a.name, a.email)
+      assert.ok(done.logs.some(log => /宿主保存出错（fault）.*已读回核实/.test(log.message)))
+    }
     await tick(); assert.equal(saves.length, attempts + 1)
   }
   check('Writeback reconciles failed receipts through credential readback, identifies conflicts without leaking fault text, and never replays a save')
