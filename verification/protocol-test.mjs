@@ -60,7 +60,7 @@ function send(input, payload = Buffer.alloc(0)) {
 const result = (id, value = {}, payload) => send({ type: 'result', id, result: value }, payload)
 async function callback(meta, payload) {
   const data = payload.length ? JSON.parse(payload.toString()) : meta.params
-  if (meta.method === 'host.auth.get_runtime') { assert.ok(payload.length); assert.deepEqual(meta.params, {}); return result(meta.id, {}, { account_id: data.account_id, provider_id: 'openai', credential_revision: revisions.get(data.account_id) }) }
+  if (meta.method === 'host.auth.get_runtime') { assert.ok(payload.length); assert.deepEqual(meta.params, {}); return result(meta.id, {}, { account_id: data.account_id, provider_id: 'openai', credential_revision: revisions.get(data.account_id), credential_state: data.account_id === 'same_expired' ? 'expired' : 'ready' }) }
   if (meta.method === 'host.auth.get') {
     assert.ok(payload.length); assert.deepEqual(meta.params, {}); assert.deepEqual(Object.keys(data), ['account_id'])
     const a = accounts.find(a => a.id === data.account_id)
@@ -70,13 +70,15 @@ async function callback(meta, payload) {
   if (meta.method === 'host.auth.save') {
     assert.ok(payload.length); assert.deepEqual(meta.params, {}); assert.equal(data.action, 'replace')
     const a = accounts.find(a => a.id === data.account_id), old = credentials.get(a.id)
-    assert.equal(a.enabled, a.id.startsWith('same_') ? true : false); assert.equal(a.capacity.usedSlots, 0); assert.equal(data.credential_revision, revisions.get(a.id))
+    assert.equal(a.enabled, a.id.startsWith('same_') && a.id !== 'same_disabled'); assert.equal(a.capacity.usedSlots, 0); assert.equal(data.credential_revision, revisions.get(a.id))
     for (const key of ['installation_id', 'transport', 'cookies', 'oauth_client_id', 'oauth_scope']) assert.deepEqual(data.facts.material[key], old.facts.material[key])
     assert.equal(data.facts.email, old.facts.email); assert.equal(data.facts.upstream_user_id, old.facts.upstream_user_id); assert.equal(data.facts.name, old.facts.name)
     assert.equal(data.facts.plan_type, a.id.startsWith('force_') || a.id.startsWith('same_') ? 'plus' : 'free'); assert.equal(data.facts.upstream_account_id, a.id.startsWith('same_') ? 'original-workspace' : a.id.startsWith('force_') ? 'alternate-workspace' : 'personal-workspace'); assert.equal(data.facts.material.refresh_token, 'fallback-private-rt')
     saves.push(a.id)
-    if (a.id === 'fb_save_failure') return result(meta.id, {}, {})
+    if (a.id === 'fb_save_failure' || a.id === 'same_review') return result(meta.id, {}, {})
     a.accountId = data.facts.upstream_account_id; a.planType = data.facts.plan_type; a.status = 'normal'
+    if (a.id === 'same_quota') a.status = 'quota_exhausted'
+    if (a.id === 'same_disabled') a.status = 'disabled'
     const revision = revisions.get(a.id) + 1; revisions.set(a.id, revision)
     credentials.set(a.id, { ...old, credential_revision: revision, facts: structuredClone(data.facts) })
     if (a.id === 'fb_uncertain') return result(meta.id, {}, {})
@@ -294,6 +296,39 @@ try {
     } else { assert.equal(job(id).status, 'review'); assert.equal(saves.length, beforeSave); assert.deepEqual(a, original) }
   }
   check('Verified original-workspace tokens write without disabling; subject must match the principal or previously saved ID token')
+  for (const [id, status, message] of [
+    ['same_quota', 'success', /新授权已写回/],
+    ['same_disabled', 'success', /新授权已写回/],
+    ['same_expired', 'review', /凭据状态.*未就绪/],
+    ['same_review', 'review', /宿主未确认.*保存结果/],
+  ]) {
+    const a = fallbackAccount(id); if (id === 'same_disabled') a.enabled = false
+    await submit([id]); const done = await finish(id)
+    assert.equal(done.status, status); assert.match(done.message, message)
+    assert.deepEqual(done.workspaceChoices, [{ id: 'original-workspace' }, { id: 'alternate-workspace' }])
+  }
+  check('Writeback distinguishes host save uncertainty and credential state from quota and disabled scheduling status')
+  for (const [id, workspaceId, confirmation] of [
+    ['same_manual', 'original-workspace', 'reauth_original_workspace'],
+    ['force_manual', 'alternate-workspace', 'replace_workspace_and_disable'],
+  ]) {
+    const a = fallbackAccount(id), s = saves.length, d = disables.length, c = completes.length
+    const detection = { accountIds: [id], requestId: randomUUID() }
+    assert.equal((await request('workspace-detect', detection)).status, 200)
+    assert.equal((await request('workspace-detect', detection)).status, 200)
+    const source = await finish(id)
+    assert.equal(source.step, 'workspace_detected')
+    assert.deepEqual(source.workspaceChoices, [{ id: 'original-workspace', name: 'Current Team' }, { id: 'alternate-workspace', name: 'Other Team' }])
+    assert.deepEqual([saves.length, disables.length, completes.length], [s, d, c])
+    const payload = { sourceRequestId: source.requestId, workspaceId, requestId: randomUUID(), confirmation }
+    const mismatch = id === 'same_manual' ? 'alternate-workspace' : 'original-workspace'
+    assert.equal((await request('force-submit', { ...payload, workspaceId: mismatch })).status, 400)
+    assert.equal((await request('force-submit', payload)).status, 200)
+    assert.equal((await finish(id)).status, 'success')
+    assert.equal(a.accountId, workspaceId); assert.equal(a.enabled, id === 'same_manual')
+    assert.deepEqual([saves.length, disables.length, completes.length], [s + 1, d + (a.enabled ? 0 : 1), c])
+  }
+  check('Detection never writes credentials and explicit choices apply the correct scheduling behavior')
   for (const id of ['fb_good', 'fb_disabled', 'fb_already_free']) {
     const a = fallbackAccount(id)
     if (id === 'fb_disabled') a.enabled = false

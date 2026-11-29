@@ -215,64 +215,69 @@ pub async fn commit(
         .await
         .map_err(|_| fault("停止调度结果待核对，尚未提交工作区授权，请检查原账号"))?;
     }
-    let result = async {
-        let mut disabled = original.clone();
-        if !same_workspace {
-            disabled["enabled"] = json!(false);
-        }
-        unchanged(&detail(host, id).await?, snapshot, &disabled)?;
-        let result: AuthSaveResult = auth_call(
-            host,
-            "host.auth.save",
-            &AuthSaveRequest::Replace {
-                account_id: id.into(),
-                credential_revision: credential.credential_revision,
-                facts,
-            },
-            "工作区授权提交结果不确定",
-        )
-        .await?;
-        if result.account_id != id || result.credential_revision <= credential.credential_revision {
-            return Err(fault("工作区授权写回版本未确认"));
-        }
-        let after = detail(host, id).await?;
-        let mut expected = disabled;
-        expected["accountId"] = output["workspaceId"].clone();
-        expected["planType"] = json!(plan);
-        if settings(&after) != expected
-            || after["_credentialRevision"] != result.credential_revision
-            || after["status"] != "normal"
-            || after["hasRefreshToken"] != true
-        {
-            return Err(fault("工作区授权写回后的账号状态未确认"));
-        }
-        let saved: AuthCredential = auth_call(
-            host,
-            "host.auth.get",
-            &json!({"account_id":id}),
-            "工作区授权凭据读回失败",
-        )
-        .await?;
-        if saved.account_id != id
-            || saved.provider_id != "openai"
-            || saved.credential_revision != result.credential_revision
-            || saved.facts.plan_type.as_deref() != Some(plan.as_str())
-            || saved.facts.upstream_account_id.as_deref() != output["workspaceId"].as_str()
-            || saved.facts.upstream_user_id.as_deref() != original["userId"].as_str()
-            || ["access_token", "refresh_token", "id_token"]
-                .iter()
-                .any(|k| saved.facts.material.get(*k) != output["tokens"].get(*k))
-        {
-            return Err(fault("工作区授权凭据写回未确认"));
-        }
-        Ok(())
+    let mut expected = original.clone();
+    if !same_workspace {
+        expected["enabled"] = json!(false);
     }
-    .await;
-    result.map_err(|_: PluginFault| {
-        fault(if same_workspace {
-            "原工作区授权写回未确认，请人工核对；不会自动重试"
-        } else {
-            "已执行停止调度，但工作区授权写回未确认，请人工核对；不会自动重试"
-        })
-    })
+    let before = detail(host, id)
+        .await
+        .map_err(|_| fault("提交前读取账号状态失败，尚未提交工作区授权，请核对账号"))?;
+    unchanged(&before, snapshot, &expected)?;
+    let result: AuthSaveResult = auth_call(
+        host,
+        "host.auth.save",
+        &AuthSaveRequest::Replace {
+            account_id: id.into(),
+            credential_revision: credential.credential_revision,
+            facts,
+        },
+        "宿主未确认工作区授权保存结果，请核对账号凭据版本，不会自动重试",
+    )
+    .await?;
+    if result.account_id != id || result.credential_revision <= credential.credential_revision {
+        return Err(fault(
+            "宿主返回的账号或凭据版本无法确认，请人工核对，不会自动重试",
+        ));
+    }
+    let after = detail(host, id)
+        .await
+        .map_err(|_| fault("宿主已返回新凭据版本，读回账号失败，请人工核对，不会自动重试"))?;
+    expected["accountId"] = output["workspaceId"].clone();
+    expected["planType"] = json!(plan);
+    if settings(&after) != expected || after["_credentialRevision"] != result.credential_revision {
+        return Err(fault(
+            "工作区授权已提交，读回的账号配置或凭据版本不一致，请人工核对，不会自动重试",
+        ));
+    }
+    // 额度、限流和停用影响调度状态，授权写回以独立的凭据状态及读回为准。
+    let ready = after["_credentialState"]
+        .as_str()
+        .map_or(after["status"] == "normal", |state| state == "ready");
+    if !ready || after["hasRefreshToken"] != true {
+        return Err(fault(
+            "工作区授权已提交，宿主的凭据状态或刷新令牌标记未就绪，请人工核对，不会自动重试",
+        ));
+    }
+    let saved: AuthCredential = auth_call(
+        host,
+        "host.auth.get",
+        &json!({"account_id":id}),
+        "工作区授权已提交，凭据读回失败，请人工核对，不会自动重试",
+    )
+    .await?;
+    if saved.account_id != id
+        || saved.provider_id != "openai"
+        || saved.credential_revision != result.credential_revision
+        || saved.facts.plan_type.as_deref() != Some(plan.as_str())
+        || saved.facts.upstream_account_id.as_deref() != output["workspaceId"].as_str()
+        || saved.facts.upstream_user_id.as_deref() != original["userId"].as_str()
+        || ["access_token", "refresh_token", "id_token"]
+            .iter()
+            .any(|k| saved.facts.material.get(*k) != output["tokens"].get(*k))
+    {
+        return Err(fault(
+            "工作区授权已提交，读回的凭据或身份不一致，请人工核对，不会自动重试",
+        ));
+    }
+    Ok(())
 }
