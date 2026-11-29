@@ -598,7 +598,10 @@ impl Manager {
                     }
                     match recovery::commit(host, &job.account_id, &current.snapshot, &output).await
                     {
-                        Ok(()) => {
+                        Ok(receipt_error) => {
+                            if let Some(reason) = receipt_error {
+                                job.log(&format!("{reason}，已读回核实本次授权凭据"));
+                            }
                             if original_workspace {
                                 job.finish(
                                     "success",

@@ -75,6 +75,7 @@ async function callback(meta, payload) {
     assert.equal(data.facts.email, old.facts.email); assert.equal(data.facts.upstream_user_id, old.facts.upstream_user_id); assert.equal(data.facts.name, old.facts.name)
     assert.equal(data.facts.plan_type, a.id.startsWith('force_') || a.id.startsWith('same_') ? 'plus' : 'free'); assert.equal(data.facts.upstream_account_id, a.id.startsWith('same_') ? 'original-workspace' : a.id.startsWith('force_') ? 'alternate-workspace' : 'personal-workspace'); assert.equal(data.facts.material.refresh_token, 'fallback-private-rt')
     saves.push(a.id)
+    if (a.id === 'same_conflict') return send({ type: 'error', id: meta.id, error: { code: 'conflict', send_state: 'not_sent', message: '数据已更新，请刷新后再操作' } })
     if (a.id === 'fb_save_failure' || a.id === 'same_review') return result(meta.id, {}, {})
     a.accountId = data.facts.upstream_account_id; a.planType = data.facts.plan_type; a.status = 'normal'
     if (a.id === 'same_quota') a.status = 'quota_exhausted'
@@ -82,6 +83,11 @@ async function callback(meta, payload) {
     const revision = revisions.get(a.id) + 1; revisions.set(a.id, revision)
     credentials.set(a.id, { ...old, credential_revision: revision, facts: structuredClone(data.facts) })
     if (a.id === 'fb_uncertain') return result(meta.id, {}, {})
+    if (a.id === 'same_lost_receipt') return send({ type: 'error', id: meta.id, error: { code: 'fault', send_state: 'ambiguous', message: 'fixture-password fallback-private-rt' } })
+    if (a.id === 'same_other_tokens') {
+      credentials.get(a.id).facts.material.refresh_token = old.facts.material.refresh_token
+      return result(meta.id, {}, {})
+    }
     if (a.id === 'fb_postcheck') a.enabled = true
     return result(meta.id, {}, { account_id: a.id, credential_revision: revision })
   }
@@ -300,14 +306,20 @@ try {
     ['same_quota', 'success', /新授权已写回/],
     ['same_disabled', 'success', /新授权已写回/],
     ['same_expired', 'review', /凭据状态.*未就绪/],
-    ['same_review', 'review', /宿主未确认.*保存结果/],
+    ['same_review', 'review', /回执格式不符.*凭据版本未变化/],
+    ['same_conflict', 'review', /凭据版本已变化（conflict）.*读回时凭据版本未变化/],
+    ['same_lost_receipt', 'success', /新授权已写回/],
+    ['same_other_tokens', 'review', /回执格式不符.*读回的凭据或身份不一致/],
   ]) {
     const a = fallbackAccount(id); if (id === 'same_disabled') a.enabled = false
+    const attempts = saves.length
     await submit([id]); const done = await finish(id)
     assert.equal(done.status, status); assert.match(done.message, message)
     assert.deepEqual(done.workspaceChoices, [{ id: 'original-workspace' }, { id: 'alternate-workspace' }])
+    if (id === 'same_lost_receipt') assert.ok(done.logs.some(log => /宿主保存出错（fault）.*已读回核实/.test(log.message)))
+    await tick(); assert.equal(saves.length, attempts + 1)
   }
-  check('Writeback distinguishes host save uncertainty and credential state from quota and disabled scheduling status')
+  check('Writeback reconciles failed receipts through credential readback, identifies conflicts without leaking fault text, and never replays a save')
   for (const [id, workspaceId, confirmation] of [
     ['same_manual', 'original-workspace', 'reauth_original_workspace'],
     ['force_manual', 'alternate-workspace', 'replace_workspace_and_disable'],
@@ -358,11 +370,12 @@ try {
   check('Concurrent settings/credential changes and in-flight work stop before Free recovery mutations')
   for (const id of ['fb_disable_failure', 'fb_disable_race', 'fb_inflight_race', 'fb_save_failure', 'fb_uncertain', 'fb_postcheck']) {
     const a = fallbackAccount(id), s = saves.length
-    await submit([id]); assert.equal((await finish(id)).status, 'review')
+    await submit([id]); const done = await finish(id)
+    assert.equal(done.status, id === 'fb_uncertain' ? 'success' : 'review')
     if (!['fb_disable_failure', 'fb_postcheck'].includes(id)) assert.equal(a.enabled, false)
     if (['fb_disable_failure', 'fb_disable_race', 'fb_inflight_race'].includes(id)) assert.equal(saves.length, s)
     const count = saves.length, d = disables.length; await tick(); await tick(); assert.equal(saves.length, count); assert.equal(disables.length, d)
-    check(`${id}: partial or uncertain mutation requires review and is never replayed`)
+    check(`${id}: partial results are reconciled without replaying any mutation`)
   }
   for (const id of ['force_good', 'force_wrong_user', 'force_wrong_workspace', 'force_changed', 'force_disabled', 'force_no_confirmation']) {
     const a = fallbackAccount(id); if (id === 'force_disabled') a.enabled = false
