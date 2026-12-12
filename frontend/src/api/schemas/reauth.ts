@@ -51,14 +51,16 @@ export function parseTick(value: unknown): { ok: true } {
 
 export function parseAutomation(value: unknown): AutomationConfig {
   if (!isRecord(value) || !['enabled', 'allGroups', 'includeUngrouped', 'allPlans', 'enabledOnly'].every(k => typeof value[k] === 'boolean')
-    || !['intervalMinutes', 'cooldownHours'].every(k => typeof value[k] === 'number' && Number.isSafeInteger(value[k]) && Number(value[k]) > 0)
+    || !['intervalMinutes', 'cooldownMinutes'].every(k => typeof value[k] === 'number' && Number.isSafeInteger(value[k]) && Number(value[k]) > 0)
+    || Number(value.intervalMinutes) > 1440 || Number(value.cooldownMinutes) > 10080
+    || typeof value.retryCount !== 'number' || !Number.isInteger(value.retryCount) || value.retryCount < 0 || value.retryCount > 3
     || !['groupIds', 'statuses', 'plans'].every(k => Array.isArray(value[k]) && value[k].every((v: unknown) => typeof v === 'string')))
     throw new Error('自动授权配置格式无效')
   return value as unknown as AutomationConfig
 }
 export function parseOptions(value: unknown): Options {
   if (!isRecord(value) || !Array.isArray(value.groups) || !value.groups.every(g => isRecord(g) && typeof g.id === 'string' && typeof g.name === 'string')
-    || !Array.isArray(value.proxies) || !value.proxies.every(p => isRecord(p) && ['id', 'name', 'endpoint'].every(k => typeof p[k] === 'string') && typeof p.enabled === 'boolean' && typeof p.hasAuthentication === 'boolean'))
+    || !Array.isArray(value.proxies) || !value.proxies.every(p => isRecord(p) && ['id', 'name', 'endpoint'].every(k => typeof p[k] === 'string') && typeof p.enabled === 'boolean' && typeof p.hasAuthentication === 'boolean' && (p.accountCount == null || (typeof p.accountCount === 'number' && Number.isSafeInteger(p.accountCount) && p.accountCount >= 0))))
     throw new Error('导入选项格式无效')
   return value as unknown as Options
 }

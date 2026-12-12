@@ -102,6 +102,19 @@ try {
   assert.equal((await configCall('POST', 'api/config', { enabled: true, emailCodePolicy: 'invalid' })).result.status, 400)
   stateRecords.set('queue', { value: { jobs: [], enabled: true }, version: 1, schema_version: 1 })
   assert.equal(JSON.parse((await configCall('GET', 'api/jobs')).payload).emailCodePolicy, 'wait')
+  const legacy = JSON.parse((await configCall('GET', 'api/jobs')).payload).automation
+  delete legacy.cooldownMinutes
+  delete legacy.retryCount
+  stateRecords.get('queue').value.automation = { ...legacy, cooldownHours: 2 }
+  const migrated = JSON.parse((await configCall('GET', 'api/jobs')).payload).automation
+  assert.equal(migrated.cooldownMinutes, 120)
+  assert.equal(migrated.retryCount, 0)
+  const automation = { ...migrated, cooldownMinutes: 1, retryCount: 2 }
+  for (const invalid of [{ cooldownMinutes: 0 }, { cooldownMinutes: 10081 }, { retryCount: 4 }]) {
+    assert.equal((await configCall('POST', 'api/config', { enabled: true, automation: { ...automation, ...invalid } })).result.status, 400)
+  }
+  assert.equal((await configCall('POST', 'api/config', { enabled: true, automation })).result.status, 200)
+  assert.deepEqual(stateRecords.get('queue').value.automation, automation)
   for (const policy of ['stop', 'wait', 'stop']) {
     const saved = await configCall('POST', 'api/config', { enabled: true, emailCodePolicy: policy })
     assert.equal(saved.result.status, 200, saved.payload.toString())

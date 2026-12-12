@@ -8,14 +8,75 @@ use gateway_plugin_sdk::{PluginFault, client::HostClient};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const BLOCKED: u64 = 9_007_199_254_740_991;
+const BLOCKED: u64 = 9_007_199_254_740_991;
+
+// 旧版本的时间戳和人工核对标记保持原格式，只有临时故障需要额外计数。
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Attempt {
+    Stamp(u64),
+    Network { at: u64, failures: u8 },
+}
+impl Attempt {
+    pub const BLOCK: Self = Self::Stamp(BLOCKED);
+
+    fn failures(&self) -> u8 {
+        match self {
+            Self::Network { failures, .. } => *failures,
+            Self::Stamp(_) => 0,
+        }
+    }
+
+    fn ready(&self, time: u64, config: &Automation) -> bool {
+        let at = match self {
+            Self::Stamp(BLOCKED) => return false,
+            Self::Stamp(at) => *at,
+            Self::Network { at, failures } if *failures <= config.retry_count => *at,
+            Self::Network { .. } => return false,
+        };
+        time.saturating_sub(at) >= config.cooldown_minutes * 60_000
+    }
+}
+
+pub fn transient(output: &Value) -> bool {
+    let diagnostic = &output["diagnostic"];
+    output["event"] == "error"
+        && output["code"] == "proxy"
+        && diagnostic["httpStatus"].is_null()
+        && matches!(diagnostic["stage"].as_str(), Some("authorize" | "web_home" | "web_csrf" | "web_signin"))
+        && matches!(diagnostic["reason"].as_str(), Some("dns_failed" | "connection_failed" | "request_timeout"))
+}
+
+pub fn record_failure(queue: &mut Queue, position: usize, transient: bool) {
+    let job = &mut queue.jobs[position];
+    if !job.automatic || job.status != "failed" {
+        return;
+    }
+    let attempt = if transient {
+        let failures = queue.auto_attempts.get(&job.account_id)
+            .map_or(0, Attempt::failures).saturating_add(1);
+        let limit = queue.automation.retry_count;
+        if failures <= limit {
+            job.log(&format!("网络故障，冷却后若仍匹配，将在扫描时进行第 {failures}/{limit} 次重试"));
+        } else {
+            job.log("未开启重试或次数已用完，请核对后手动授权");
+        }
+        Attempt::Network { at: now(), failures }
+    } else {
+        job.log("已停止该账号的自动重试，请核对后手动授权");
+        Attempt::BLOCK
+    };
+    queue.auto_attempts.insert(job.account_id.clone(), attempt);
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Automation {
     pub enabled: bool,
     pub interval_minutes: u64,
-    pub cooldown_hours: u64,
+    pub cooldown_minutes: u64,
+    #[serde(default)]
+    pub retry_count: u8,
     pub all_groups: bool,
     pub group_ids: Vec<String>,
     pub include_ungrouped: bool,
@@ -29,7 +90,8 @@ impl Default for Automation {
         Self {
             enabled: false,
             interval_minutes: 15,
-            cooldown_hours: 24,
+            cooldown_minutes: 1440,
+            retry_count: 0,
             all_groups: true,
             group_ids: vec![],
             include_ungrouped: true,
@@ -43,7 +105,8 @@ impl Default for Automation {
 impl Automation {
     pub fn validate(&self) -> Result<(), PluginFault> {
         if !(1..=1440).contains(&self.interval_minutes)
-            || !(1..=168).contains(&self.cooldown_hours)
+            || !(1..=10080).contains(&self.cooldown_minutes)
+            || self.retry_count > 3
             || self.group_ids.len() > 100
             || self.plans.len() > 100
             || self.statuses.is_empty()
@@ -67,7 +130,7 @@ impl Automation {
             || (!self.all_plans && self.plans.is_empty())
         {
             return Err(fault(
-                "自动授权参数无效，请选择分组、状态及订阅，检查扫描间隔与冷却时间",
+                "自动授权参数无效，请检查分组、状态、订阅、扫描间隔、冷却时间和重试次数",
             ));
         }
         Ok(())
@@ -101,24 +164,25 @@ pub async fn scan(host: &HostClient, queue: &mut Queue) -> Result<bool, PluginFa
     }
     let data = rows(host).await?;
     queue.last_scan_at = time;
-    let cooldown = queue.automation.cooldown_hours * 3600000;
     // 保留不确定结果的阻止标记，直到手动授权成功
     let all = data["accounts"]
         .as_array()
         .ok_or_else(|| fault("账号列表格式无效"))?;
-    queue.auto_attempts.retain(|id, stamp| {
+    queue.auto_attempts.retain(|id, attempt| {
         all.iter().any(|a| a["id"] == *id)
-            && (*stamp == BLOCKED || time.saturating_sub(*stamp) < cooldown)
+            && (matches!(attempt, Attempt::Network { .. }) || !attempt.ready(time, &queue.automation))
     });
     let mut slots = 100usize.saturating_sub(queue.jobs.iter().filter(|j| j.active()).count());
     for a in all {
         let Some(id) = a["id"].as_str() else { continue };
-        if slots == 0 || queue.auto_attempts.len() >= 1000 {
+        if slots == 0 {
             break;
         }
+        let previous = queue.auto_attempts.get(id);
         if !queue.automation.matches(a)
             || a["notesValid"] != true
-            || queue.auto_attempts.contains_key(id)
+            || (previous.is_none() && queue.auto_attempts.len() >= 1000)
+            || previous.is_some_and(|attempt| !attempt.ready(time, &queue.automation))
             || queue.jobs.iter().any(|j| j.account_id == id && j.active())
             || queue
                 .jobs
@@ -134,7 +198,12 @@ pub async fn scan(host: &HostClient, queue: &mut Queue) -> Result<bool, PluginFa
             id.into(),
             true,
         ));
-        queue.auto_attempts.insert(id.into(), time);
+        // 排队和启动前检查也受冷却限制，只有真正发生的网络故障才消耗重试次数。
+        let attempt = match previous {
+            Some(Attempt::Network { failures, .. }) => Attempt::Network { at: time, failures: *failures },
+            _ => Attempt::Stamp(time),
+        };
+        queue.auto_attempts.insert(id.into(), attempt);
         slots -= 1;
     }
     crate::trim_jobs(queue);
@@ -145,6 +214,41 @@ pub async fn scan(host: &HostClient, queue: &mut Queue) -> Result<bool, PluginFa
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn retry_budget_and_cooldown_survive_restart() {
+        let mut queue = Queue::default();
+        queue.automation.cooldown_minutes = 1;
+        queue.automation.retry_count = 1;
+        let mut job = Job::queued("auto".into(), "fixture".into(), true);
+        job.finish("failed", "network");
+        queue.jobs.push(job);
+        record_failure(&mut queue, 0, true);
+        let mut queue: Queue = serde_json::from_value(serde_json::to_value(queue).unwrap()).unwrap();
+        let first = &queue.auto_attempts["fixture"];
+        let Attempt::Network { at, .. } = first else { panic!() };
+        assert!(!first.ready(at + 59_999, &queue.automation));
+        assert!(first.ready(at + 60_000, &queue.automation));
+        assert!(!first.ready(u64::MAX, &Automation::default()));
+        record_failure(&mut queue, 0, true);
+        assert!(!queue.auto_attempts["fixture"].ready(u64::MAX, &queue.automation));
+        assert!(!Attempt::BLOCK.ready(u64::MAX, &queue.automation));
+    }
+
+    #[test]
+    fn retry_only_before_authentication() {
+        let mut output = json!({"event":"error", "code":"proxy", "diagnostic":{
+            "stage":"authorize", "reason":"connection_failed", "httpStatus":null
+        }});
+        assert!(transient(&output));
+        output["diagnostic"]["httpStatus"] = json!(429);
+        assert!(!transient(&output));
+        output["diagnostic"]["httpStatus"] = Value::Null;
+        for stage in ["password", "mfa_verify", "token_exchange", "unknown"] {
+            output["diagnostic"]["stage"] = json!(stage);
+            assert!(!transient(&output));
+        }
+    }
+
     #[test]
     fn selection_intersects_dimensions_and_unions_groups() {
         let mut c = Automation {

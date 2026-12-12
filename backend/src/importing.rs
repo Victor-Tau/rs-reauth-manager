@@ -40,7 +40,7 @@ pub async fn options(host: &HostClient) -> Result<Value, PluginFault> {
         .iter()
         .map(|g| json!({"id":g["id"],"name":g["name"]}))
         .collect::<Vec<_>>();
-    let proxies = catalog(host, "/api/admin/proxies").await?.iter().map(|p| json!({"id":p["id"],"name":p["name"],"endpoint":p["endpoint"],"enabled":p["enabled"],"hasAuthentication":p["hasAuthentication"],"revision":p["revision"]})).collect::<Vec<_>>();
+    let proxies = catalog(host, "/api/admin/proxies").await?.iter().map(|p| json!({"id":p["id"],"name":p["name"],"endpoint":p["endpoint"],"enabled":p["enabled"],"hasAuthentication":p["hasAuthentication"],"accountCount":p["accountCount"],"revision":p["revision"]})).collect::<Vec<_>>();
     Ok(json!({"groups":groups,"proxies":proxies}))
 }
 #[derive(Clone, Deserialize, Serialize)]
@@ -185,6 +185,9 @@ pub(crate) async fn resolve_login_proxy(
     if !login_url.is_empty() {
         address = login_url.to_owned()
     } else if p["hasAuthentication"] == true {
+        if p["accountCount"] == 0 {
+            return Err(fault("请补填所选代理的用户名和密码，或粘贴完整认证地址"));
+        }
         let data = admin(
             host,
             "GET",
@@ -199,7 +202,7 @@ pub(crate) async fn resolve_login_proxy(
             .as_array()
             .and_then(|v| v.first())
             .and_then(|v| v["id"].as_str())
-            .ok_or_else(|| fault("此认证代理尚无关联账号，请填写完整登录代理地址"))?;
+            .ok_or_else(|| fault("请补填所选代理的用户名和密码，或粘贴完整认证地址"))?;
         let export = admin(
             host,
             "GET",
@@ -217,7 +220,7 @@ pub(crate) async fn resolve_login_proxy(
             .flat_map(|doc| doc["document"]["accounts"].as_array().into_iter().flatten())
             .find(|a| a["id"] == id)
             .and_then(|a| a["outboundProxyUrl"].as_str())
-            .ok_or_else(|| fault("代理认证无法读取，请填写完整登录代理地址"))?
+            .ok_or_else(|| fault("代理认证无法读取，请补填代理用户名和密码"))?
             .to_owned();
     }
     let mut parsed = url::Url::parse(&address).map_err(|_| fault("登录代理地址无效"))?;
@@ -227,6 +230,9 @@ pub(crate) async fn resolve_login_proxy(
         || parsed.fragment().is_some()
     {
         return Err(fault("登录代理协议无效"));
+    }
+    if p["hasAuthentication"] == true && parsed.username().is_empty() && parsed.password().is_none() {
+        return Err(fault("所选代理需要认证，请补填代理用户名和密码"));
     }
     parsed.set_username("").map_err(|_| fault("登录代理无效"))?;
     parsed

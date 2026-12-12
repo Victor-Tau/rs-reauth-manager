@@ -7,11 +7,11 @@ declare global { interface Window { codexProxyPlugin?: Bridge } }
 export type EmailCodePolicy = 'wait' | 'stop'
 
 export interface AutomationConfig {
-  enabled: boolean; intervalMinutes: number; cooldownHours: number
+  enabled: boolean; intervalMinutes: number; cooldownMinutes: number; retryCount: number
   allGroups: boolean; groupIds: string[]; includeUngrouped: boolean
   statuses: string[]; allPlans: boolean; plans: string[]; enabledOnly: boolean
 }
-export const defaultAutomation = (): AutomationConfig => ({ enabled: false, intervalMinutes: 15, cooldownHours: 24, allGroups: true, groupIds: [], includeUngrouped: true, statuses: ['error'], allPlans: true, plans: [], enabledOnly: true })
+export const defaultAutomation = (): AutomationConfig => ({ enabled: false, intervalMinutes: 15, cooldownMinutes: 1440, retryCount: 0, allGroups: true, groupIds: [], includeUngrouped: true, statuses: ['error'], allPlans: true, plans: [], enabledOnly: true })
 export interface ImportSettings {
   notes: string; enabled: boolean; concurrencyLimit: number | null; weight: number
   modelAccess: { mode: 'all' | 'allowlist' | 'denylist'; models: string[] }; groupIds: string[]
@@ -21,7 +21,7 @@ export interface ImportRequest {
   workspaceId: string; transport: 'http' | 'prefer_websocket'; outboundProxyId: string
   loginProxyUrl: string; saveLoginNotes: boolean; settings: ImportSettings
 }
-export interface ImportProxy { id: string; name: string; endpoint: string; enabled: boolean; hasAuthentication: boolean }
+export interface ImportProxy { id: string; name: string; endpoint: string; enabled: boolean; hasAuthentication: boolean; accountCount?: number | null }
 export interface Options { groups: AccountGroup[]; proxies: ImportProxy[] }
 export interface EmailChangeRequest { requestId: string; email: string; password: string; totpSecret: string; newEmail: string; proxyUrl: string; outboundProxyId?: string }
 export interface EmailChangeRecord {

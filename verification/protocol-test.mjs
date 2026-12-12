@@ -592,7 +592,7 @@ try {
   assert.equal(records.get('queue').value.jobs.filter(j => j.requestId.startsWith(fullBatch.requestId + ':')).length, 100)
   assert.equal(starts.length, beforeFullBatch); await request('cancel', { requestId: null }); await tick(); assert.equal(starts.length, beforeFullBatch)
   check('A full 100-account batch fits state capacity and can be cancelled before any OAuth flow starts')
-  const autoConfig = { enabled: true, intervalMinutes: 1, cooldownHours: 24, allGroups: false, groupIds: ['g2'], includeUngrouped: false, statuses: ['error'], allPlans: false, plans: ['free'], enabledOnly: true }
+  const autoConfig = { enabled: true, intervalMinutes: 1, cooldownMinutes: 1440, retryCount: 0, allGroups: false, groupIds: ['g2'], includeUngrouped: false, statuses: ['error'], allPlans: false, plans: ['free'], enabledOnly: true }
   const autoAccount = make('automatic-selected'); autoAccount.groups = [groups[1]]; autoAccount.planType = ' Free '; accounts.push(autoAccount); revisions.set(autoAccount.id, 1)
   const skipped = make('automatic-wrong-plan'); skipped.groups = [groups[1]]; accounts.push(skipped); revisions.set(skipped.id, 1)
   assert.equal((await request('config', { enabled: true, automation: { ...autoConfig, statuses: [] } })).status, 400)

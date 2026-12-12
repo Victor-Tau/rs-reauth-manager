@@ -120,7 +120,7 @@ pub struct Queue {
     #[serde(default)]
     last_scan_at: u64,
     #[serde(default)]
-    auto_attempts: std::collections::BTreeMap<String, u64>,
+    auto_attempts: std::collections::BTreeMap<String, automation::Attempt>,
 }
 fn trim_log_history(queue: &mut Queue) {
     // 宿主单条私有状态上限为 256 KiB，按完整状态大小清理较早日志
@@ -480,7 +480,7 @@ impl Manager {
                 if !matches!(job.kind.as_str(), "import" | "workspace") {
                     queue
                         .auto_attempts
-                        .insert(job.account_id.clone(), automation::BLOCKED);
+                        .insert(job.account_id.clone(), automation::Attempt::BLOCK);
                 }
                 changed = true;
             }
@@ -527,6 +527,7 @@ impl Manager {
             let job = &mut queue.jobs[position];
             job.logs.extend(logs);
             job.trim_logs();
+            let transient = output.as_ref().is_some_and(automation::transient);
             if let Some(output) = output {
                 job.log("协议进程已返回结果，开始核对账号与宿主操作");
                 if job.kind == "logout" {
@@ -679,16 +680,17 @@ impl Manager {
                     .clone();
                 self.worker = Some(current);
             }
+            automation::record_failure(&mut queue, position, transient);
             let finished = &queue.jobs[position];
             if finished.kind != "import" && finished.status == "review" {
                 queue
                     .auto_attempts
-                    .insert(finished.account_id.clone(), automation::BLOCKED);
+                    .insert(finished.account_id.clone(), automation::Attempt::BLOCK);
             }
             if matches!(finished.kind.as_str(), "" | "reauth") && finished.status == "success" {
                 queue
                     .auto_attempts
-                    .insert(finished.account_id.clone(), now());
+                    .insert(finished.account_id.clone(), automation::Attempt::Stamp(now()));
             }
             if finished.kind == "import" {
                 let (mut latest, revision) = host::load(host).await?;
@@ -726,7 +728,7 @@ impl Manager {
             if job.kind == "logout" {
                 queue
                     .auto_attempts
-                    .insert(job.account_id.clone(), automation::BLOCKED);
+                    .insert(job.account_id.clone(), automation::Attempt::BLOCK);
             }
             // 凭据发送前先持久化意图，中断任务不自动恢复
             host::save(host, &queue, version).await?;

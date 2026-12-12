@@ -19,7 +19,7 @@ try {
       const emailRecords = [], emailSecrets = new Map()
       window.__emailRecords = emailRecords
       let emailSuffix = ''
-      let automation = { enabled: false, intervalMinutes: 15, cooldownHours: 24, allGroups: true, groupIds: [], includeUngrouped: true, statuses: ['error'], allPlans: true, plans: [], enabledOnly: true }
+      let automation = { enabled: false, intervalMinutes: 15, cooldownMinutes: 1440, retryCount: 0, allGroups: true, groupIds: [], includeUngrouped: true, statuses: ['error'], allPlans: true, plans: [], enabledOnly: true }
       const account = { id: 'fixture', name: 'fixture', email: 'fixture@example.com', enabled: true, planType: 'free', status: 'error', accessTokenExpiresAt: null, proxy: null, notesValid: true, groups: [{ id: 'g1', name: '测试组' }, { id: 'g2', name: '共享组' }] }
       const accounts = [account, { ...account, id: 'second', email: 'second@example.com', status: 'quota_paused', groups: [{ id: 'g2', name: '共享组' }] }, { ...account, id: 'ungrouped', email: 'ungrouped@example.com', groups: [] }]
       window.__calls = []
@@ -161,13 +161,16 @@ try {
     await scope.getByRole('checkbox', { name: '全部订阅', exact: true }).locator('..').click()
     await scope.getByRole('checkbox', { name: 'Free', exact: true }).locator('..').click()
     await scope.getByRole('spinbutton', { name: '扫描间隔（分钟）', exact: true }).fill('30')
+    await scope.getByLabel('同一账号冷却时间（分钟）', { exact: true }).fill('1')
+    await scope.getByLabel('网络重试次数', { exact: true }).fill('2')
     await scope.getByRole('button', { name: '保存配置', exact: true }).click()
     await scope.getByText('配置已保存', { exact: true }).waitFor()
     const savedConfig = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/config').at(-1).body).automation)
-    assert.deepEqual(savedConfig, { enabled: true, intervalMinutes: 30, cooldownHours: 24, allGroups: false, groupIds: ['g1'], includeUngrouped: false, statuses: ['error'], allPlans: false, plans: ['free'], enabledOnly: true })
+    assert.deepEqual(savedConfig, { enabled: true, intervalMinutes: 30, cooldownMinutes: 1, retryCount: 2, allGroups: false, groupIds: ['g1'], includeUngrouped: false, statuses: ['error'], allPlans: false, plans: ['free'], enabledOnly: true })
     await page.screenshot({ path: resolve(root, `.cache/reauth-ui/config-${width}.png`), fullPage: true })
     await scope.getByRole('button', { name: '账号导入', exact: true }).click()
     assert.equal(await scope.getByLabel('导入工作区 ID', { exact: true }).getAttribute('placeholder'), '留空默认使用返回列表中的首个工作区')
+    assert.ok((await scope.getByLabel('导入账号模型列表').inputValue()).split('\n').includes('gpt-6.3-astra'))
     const pastedEmail = 'fixture+import@icloud.com', pastedPassword = 'fixture&password@@ value ', pastedSecret = 'GEZDGNBVGY3TQOJQ'
     assert.equal(await scope.getByRole('spinbutton', { name: '导入账号权重', exact: true }).inputValue(), '5')
     assert.equal(await scope.getByRole('switch', { name: '导入完成后启用调度', exact: true }).isChecked(), true)

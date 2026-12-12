@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ZButton } from '@codex-proxy/ui/button'
 import { ZCard } from '@codex-proxy/ui/card'
 import Notice from './Notice.vue'
+import ProxyAuthFields from './ProxyAuthFields.vue'
 import { ZCheckbox } from '@codex-proxy/ui/checkbox'
 import { ZInput } from '@codex-proxy/ui/input'
 import { ZSelect } from '@codex-proxy/ui/select'
@@ -14,13 +15,14 @@ import { parseImportCredentials } from '../utilities/importCredentials'
 import { displayTime, isActive, progress } from '../format'
 import type { ImportRequest, Job, Options } from '../types'
 import JobLogs from './JobLogs.vue'
+const proxyAuth = ref<InstanceType<typeof ProxyAuthFields> | null>(null)
 const props = defineProps<{ enabled: boolean; jobs: Job[] }>()
 const emit = defineEmits<{ submitted: [] }>()
 const options = ref<Options>({ groups: [], proxies: [] }), ready = ref(false), loading = ref(false), busy = ref(false), error = ref(''), message = ref('')
-const email = ref(''), password = ref(''), secret = ref(''), name = ref(''), workspace = ref(''), proxyId = ref(''), loginProxy = ref('')
+const email = ref(''), password = ref(''), secret = ref(''), name = ref(''), workspace = ref(''), proxyId = ref('')
 const transport = ref<'http' | 'prefer_websocket'>('prefer_websocket'), enabled = ref(true), saveLogin = ref(true), notes = ref(''), groupIds = ref<string[]>([])
 const concurrency = ref(''), weight = ref('5')
-const DEFAULT_MODELS = ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-terra', 'gpt-6.1-terra', 'gpt-6-sol', 'codex-auto-review']
+const DEFAULT_MODELS = ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-5.6-terra', 'gpt-6.1-terra', 'gpt-6-sol', 'codex-auto-review']
 const models = ref(DEFAULT_MODELS.join('\n'))
 const submittedId = ref('')
 const batchMode = ref(false), batchText = ref(''), batchPrefix = ref('')
@@ -55,6 +57,9 @@ async function load() {
 async function submit() {
   if (busy.value || !ready.value || !props.enabled || pending.value) return
   error.value = ''; message.value = ''
+  let loginProxyUrl: string
+  try { loginProxyUrl = proxyAuth.value?.resolve() ?? '' }
+  catch (e) { error.value = (e as Error).message; return }
   const limit = concurrency.value.trim() === '' ? null : Number(concurrency.value), w = Number(weight.value)
   const modelIds = [...new Set(models.value.split(/[\s,，]+/).filter(Boolean))].sort()
   if (!batchMode.value && (!email.value.trim() || !password.value || !secret.value.trim())) { error.value = '请填写邮箱、密码和 2FA 验证器密钥'; return }
@@ -67,12 +72,12 @@ async function submit() {
   busy.value = true
   try {
     const id = requestId()
-    const bodies: ImportRequest[] = entries.map(({ email, password, totpSecret }) => ({ requestId: batchMode.value ? requestId() : id, email, password, totpSecret, name: batchMode.value ? email : name.value.trim() || email, workspaceId: workspace.value.trim(), transport: transport.value, outboundProxyId: proxyId.value, loginProxyUrl: proxyId.value ? loginProxy.value.trim() : '', saveLoginNotes: saveLogin.value, settings: { notes: notes.value, enabled: enabled.value, concurrencyLimit: limit, weight: w, modelAccess: { mode: 'allowlist', models: modelIds }, groupIds: [...groupIds.value] } }))
+    const bodies: ImportRequest[] = entries.map(({ email, password, totpSecret }) => ({ requestId: batchMode.value ? requestId() : id, email, password, totpSecret, name: batchMode.value ? email : name.value.trim() || email, workspaceId: workspace.value.trim(), transport: transport.value, outboundProxyId: proxyId.value, loginProxyUrl, saveLoginNotes: saveLogin.value, settings: { notes: notes.value, enabled: enabled.value, concurrencyLimit: limit, weight: w, modelAccess: { mode: 'allowlist', models: modelIds }, groupIds: [...groupIds.value] } }))
     if (new TextEncoder().encode(JSON.stringify({ requestId: id, accounts: bodies })).length > 131072) throw new Error('本批资料超过请求容量，请减少账号数量后提交')
     submittedId.value = batchMode.value ? `${id}:import:0` : `${id}:import`
     if (batchMode.value) { await api.importBatch(id, bodies); batchPrefix.value = `${id}:import:` }
     else { await api.importAccount(bodies[0]); batchPrefix.value = '' }
-    password.value = ''; secret.value = ''; loginProxy.value = ''; batchText.value = ''
+    password.value = ''; secret.value = ''; proxyAuth.value?.clear(); batchText.value = ''
     message.value = batchMode.value ? `${bodies.length} 个导入任务已排队，可在下方逐项查看进度` : '导入任务已提交，可在下方查看进度'
     emit('submitted')
     await api.tick()
@@ -85,7 +90,7 @@ async function stopQueue() {
   try { await api.cancel(); emit('submitted') }
   catch (e) { error.value = (e as Error).message }
 }
-onUnmounted(() => { password.value = ''; secret.value = ''; loginProxy.value = ''; batchText.value = '' })
+onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.clear(); batchText.value = '' })
 </script>
 <template>
   <section class="settings-page" aria-label="账号导入">
@@ -118,10 +123,10 @@ onUnmounted(() => { password.value = ''; secret.value = ''; loginProxy.value = '
               <label class="field-label">并发限制<ZInput v-model="concurrency" type="number" min="1" max="4294967295" placeholder="留空使用默认值" aria-label="导入账号并发限制" /></label>
               <label class="field-label">权重<ZInput v-model="weight" type="number" min="1" max="100" aria-label="导入账号权重" /></label>
             </div>
-            <label class="field-label" v-if="selectedProxy?.hasAuthentication">登录代理认证地址（可选）<ZInput v-model="loginProxy" type="password" autocomplete="new-password" placeholder="无关联账号可读取认证时，填写完整代理 URL" aria-label="登录代理认证地址" /><small>优先复用所选代理关联账号的认证信息，手填地址必须与所选代理的协议、主机及端口一致，仅用于本次登录</small></label>
+            <ProxyAuthFields v-if="selectedProxy?.hasAuthentication" :key="selectedProxy.id + selectedProxy.endpoint" ref="proxyAuth" :proxy="selectedProxy" />
             <ZSwitch v-model="enabled" label="导入完成后启用调度" aria-label="导入完成后启用调度" />
             <div class="field-block"><h3>所属分组</h3><div class="choice-grid"><ZCheckbox v-for="g in options.groups" :key="g.id" :model-value="groupIds.includes(g.id)" :label="g.name" @change="selectGroup(g.id, $event)" /><span v-if="!options.groups.length" class="muted">暂无分组，导入为未分组账号</span></div></div>
-            <label class="field-label">模型 ID（仅允许以下模型）<ZTextarea v-model="models" :rows="9" placeholder="每行一个精确模型 ID，不支持通配符" aria-label="导入账号模型列表" /><small>默认已填入常用模型，可增删，导入账号只允许调用列表中的模型</small></label>
+            <label class="field-label">模型 ID（仅允许以下模型）<ZTextarea v-model="models" :rows="10" placeholder="每行一个精确模型 ID，不支持通配符" aria-label="导入账号模型列表" /><small>默认已填入常用模型，可增删，导入账号只允许调用列表中的模型</small></label>
           </div>
         </ZCard>
         <ZCard as="div" class="settings-card" title="备注与提交">
