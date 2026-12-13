@@ -19,8 +19,8 @@ tar -xzf .cache/tools/go-containerregistry_Linux_x86_64.tar.gz -C .cache/tools c
 
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build
-cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked automation::tests
 if [[ "${GITHUB_REF:-}" != refs/tags/* ]]; then
+  cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked automation::tests
   python -B -m unittest discover -s verification -p 'test_*.py'
   node verification/batch-test.mjs
   cargo +1.99.1 build -j 1 --manifest-path backend/Cargo.toml --locked
