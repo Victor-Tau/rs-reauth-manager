@@ -532,19 +532,18 @@ impl Manager {
                     job.step = "saving".into();
                     let result=async {
                         let latest=detail(host,&job.account_id).await?;
-                        require_idle(&latest)?;
-                        if settings(&latest)!=current.snapshot["settings"] || latest["_credentialRevision"] != current.snapshot["credentialRevision"] {return Err(fault("登录期间账号配置或凭据发生变化，已停止写回"))}
+                        recovery::unchanged(&latest, &current.snapshot, &current.snapshot["settings"])?;
                         let callback=output["callbackUrl"].as_str().ok_or_else(||fault("协议回调格式无效"))?;
                         let done=admin(host,"POST","/api/admin/accounts/oauth/complete",Some(json!({"provider":"openai","flowId":current.flow,"callbackUrl":callback}))).await?;
-                        if done["accountId"]!=job.account_id{return Err(fault("RS 写回账号与原账号不一致，请人工核对"))}
+                        if done["accountId"]!=job.account_id{return Err(fault("RS 写回账号与原账号不一致，请人工核对").into())}
                         let after=detail(host,&job.account_id).await?;
-                        if settings(&after)!=current.snapshot["settings"]{return Err(fault("授权已提交，但账号配置校验不一致，请人工核对"))}
-                        if after["status"]=="error"||!after["hasRefreshToken"].as_bool().unwrap_or(false){return Err(fault("授权已提交，但账号状态尚未恢复，请人工核对"))}
-                        Ok::<(),PluginFault>(())
+                        if settings(&after)!=current.snapshot["settings"]{return Err(fault("授权已提交，但账号配置校验不一致，请人工核对").into())}
+                        if after["status"]=="error"||!after["hasRefreshToken"].as_bool().unwrap_or(false){return Err(fault("授权已提交，但账号状态尚未恢复，请人工核对").into())}
+                        Ok::<(),recovery::WriteError>(())
                     }.await;
                     match result {
                         Ok(()) => job.finish("success", "新授权已写回原账号，配置校验通过"),
-                        Err(error) => job.finish("review", &error.message),
+                        Err(error) => automation::write_error(job, error, true),
                     }
                 } else if output["event"] == "free_fallback"
                     || output["event"] == "forced_workspace"
@@ -600,7 +599,7 @@ impl Manager {
                                 job.step = "free".into();
                             }
                         }
-                        Err(error) => job.finish("review", &error.message),
+                        Err(error) => automation::write_error(job, error, original_workspace),
                     }
                 } else {
                     job.finish(
@@ -730,6 +729,11 @@ impl Manager {
                     return Err(fault("原账号用户身份不完整，无法验证所选工作区"));
                 }
                 if job.automatic && (!queue.automation.enabled || !queue.automation.matches(&a)) { return Err(fault("账号已不符合自动授权条件，已跳过")) }
+                if job.automatic && queue.auto_attempts.get(&job.account_id).is_some_and(automation::Attempt::revision_retry)
+                    && a["status"] != "error"
+                {
+                    return Err(fault("账号已不再异常，跳过凭据版本冲突重试"));
+                }
                 let proxy=proxy(host,&a).await?;
                 let start=admin(host,"POST","/api/admin/accounts/oauth/start",Some(json!({"provider":"openai","name":a["name"],"accountId":a["id"]}))).await?;
                 let flow=start["flowId"].as_str().ok_or_else(||fault("RS 授权流程无效"))?.to_owned();
@@ -781,8 +785,12 @@ async fn handle(
             "api/email-settings" => email_change::settings(&call.host, None).await,
             "api/jobs" => {
                 let queue = host::load(&call.host).await?.0;
+                let blocked: Vec<_> = queue.auto_attempts.iter()
+                    .filter(|(_, attempt)| attempt.blocked(&queue.automation))
+                    .map(|(id, _)| id)
+                    .collect();
                 Ok(
-                    json!({"jobs":queue.jobs,"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy}),
+                    json!({"jobs":queue.jobs,"blockedAccountIds":blocked,"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy}),
                 )
             }
             _ => Err(fault("路由不存在")),

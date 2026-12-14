@@ -27,7 +27,7 @@ import { api } from './api'
 import type { Account } from './types'
 
 const section = ref<'accounts' | 'config' | 'import' | 'email'>('accounts')
-const { accounts, jobs, selected, loading, busy, enabled, error, search, plan, group, groupOptions, filter, page, pageSize, showConfirm, targets, jobOf, resultOf, ready, logoutReady, showLogout, logoutTargets, confirmLogout, submitLogout, chosenLogout, active, success, failed, eligibleCount, planOptions, filtered, visible, pageSelected, pageIndeterminate, loaded, chosen, selectOne, selectPage, showResults, load, setEnabled, confirm, submit, cancel, pageCandidates, showForce, forceTarget, forceSource, forceWorkspace, forceConfirmed, canForce, openForce, submitForce, selectsOriginalWorkspace, detectWorkspaces, showFreeFallback, freeTarget, freeSource, freeConfirmed, canFreeFallback, openFreeFallback, submitFreeFallback } = useReauthManager()
+const { accounts, jobs, blockedAccountIds, selected, loading, busy, enabled, error, search, plan, group, groupOptions, filter, page, pageSize, showConfirm, targets, jobOf, resultOf, ready, logoutReady, showLogout, logoutTargets, confirmLogout, submitLogout, chosenLogout, active, success, failed, eligibleCount, planOptions, filtered, visible, pageSelected, pageIndeterminate, loaded, chosen, selectOne, selectPage, showResults, load, setEnabled, confirm, submit, cancel, pageCandidates, showForce, forceTarget, forceSource, forceWorkspace, forceConfirmed, canForce, openForce, submitForce, selectsOriginalWorkspace, detectWorkspaces, showFreeFallback, freeTarget, freeSource, freeConfirmed, canFreeFallback, openFreeFallback, submitFreeFallback } = useReauthManager()
 const logRequestId = ref('')
 const logJob = computed(() => jobs.value.find(job => job.requestId === logRequestId.value))
 const showLogs = computed({ get: () => !!logRequestId.value, set: value => { if (!value) logRequestId.value = '' } })
@@ -130,6 +130,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
               <span class="avatar" :class="{ green: row.planType === 'team' }">{{ (row.email || row.name).slice(0, 1).toUpperCase() }}</span>
               <div class="identity-text">
                 <span class="email">{{ row.email || row.name }}</span>
+                <small v-if="blockedAccountIds.has(row.id)" class="danger">自动授权已停止，请核对后手动重新授权</small>
                 <div v-if="!compact" class="identity-meta"><ZTag :type="planType(row.planType)" size="small">{{ planLabel(row.planType || 'unknown') }}</ZTag><template v-if="row.groups.length"><ZTag v-for="g in row.groups" :key="g.id" size="small" :title="g.name">{{ g.name }}</ZTag></template><span v-else class="muted">未分组</span></div>
                 <div v-if="compact" class="mobile-details">
                   <span class="mobile-line"><ZTag :type="statusTone(row)" size="small">{{ statusText(row) }}</ZTag><ZTag :type="row.notesValid ? 'success' : 'danger'" size="small">{{ row.notesValid ? '资料齐全' : '备注待检查' }}</ZTag></span>

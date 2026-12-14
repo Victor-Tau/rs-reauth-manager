@@ -38,11 +38,13 @@ export function parseAccounts(value: unknown): { accounts: Account[] } {
     throw new Error('插件账号列表格式无效')
   return { accounts: value.accounts }
 }
-export function parseJobs(value: unknown): { jobs: Job[]; enabled?: boolean; automation?: AutomationConfig; emailCodePolicy: EmailCodePolicy } {
+export function parseJobs(value: unknown): { jobs: Job[]; blockedAccountIds: string[]; enabled?: boolean; automation?: AutomationConfig; emailCodePolicy: EmailCodePolicy } {
   if (!isRecord(value) || !Array.isArray(value.jobs) || !value.jobs.every(job))
     throw new Error('插件任务列表格式无效')
   if (value.enabled !== undefined && typeof value.enabled !== 'boolean') throw new Error('插件开关状态无效')
-  return { emailCodePolicy: parseEmailCodePolicy(value.emailCodePolicy), jobs: value.jobs, ...(value.enabled === undefined ? {} : { enabled: value.enabled }), ...(value.automation === undefined ? {} : { automation: parseAutomation(value.automation) }) }
+  const blockedAccountIds = value.blockedAccountIds === undefined ? [] : value.blockedAccountIds
+  if (!Array.isArray(blockedAccountIds) || !blockedAccountIds.every(id => typeof id === 'string')) throw new Error('自动授权阻止列表格式无效')
+  return { emailCodePolicy: parseEmailCodePolicy(value.emailCodePolicy), jobs: value.jobs, blockedAccountIds, ...(value.enabled === undefined ? {} : { enabled: value.enabled }), ...(value.automation === undefined ? {} : { automation: parseAutomation(value.automation) }) }
 }
 export function parseTick(value: unknown): { ok: true } {
   if (!isRecord(value) || value.ok !== true) throw new Error('插件任务推进结果无效')

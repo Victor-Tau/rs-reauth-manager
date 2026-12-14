@@ -678,6 +678,59 @@ try {
   check('Successful manual verification clears the automatic block despite an older review record')
   assert.equal((await request('config', { enabled: true, automation: { ...autoConfig, enabled: false } })).status, 200)
   check('Maintenance scans intersect group/status/plan, persist configuration/cooldown and avoid duplicate authorization after restart')
+  // Isolate the revision race from other automation fixtures, including normal accounts.
+  const raceConfig = { ...autoConfig, cooldownMinutes: 1, groupIds: ['race'], allPlans: true, statuses: ['error', 'normal'] }
+  const queueState = () => records.get('queue').value
+  const rescan = async () => { queueState().last_scan_at = 0; await tick() }
+  const blocked = async id => (await request('jobs')).value.blockedAccountIds.includes(id)
+  await request('config', { enabled: true, automation: raceConfig })
+  for (const id of ['same_auto_refresh', 'auto_refresh_again', 'auto_config_change', 'fb_auto_change', 'auto_host_recovered']) {
+    const a = fallbackAccount(id)
+    a.groups = [{ id: 'race', name: 'Race' }]
+    const saved = saves.length, completed = completes.length, disabled = disables.length, started = starts.length
+    await rescan()
+    assert.equal(starts.at(-1).accountId, id)
+    const first = job(id).requestId
+    revisions.set(id, 2)
+    if (id === 'auto_config_change') a.weight++
+    const conflict = await finish(id)
+    assert.equal(saves.length, saved); assert.equal(completes.length, completed); assert.equal(disables.length, disabled)
+    if (id === 'auto_config_change' || id === 'fb_auto_change') {
+      assert.equal(conflict.status, 'review'); assert.ok(await blocked(id))
+      if (id === 'auto_config_change') assert.match(conflict.message, /账号配置发生变化/)
+      await rescan(); assert.equal(starts.length, started + 1)
+    } else {
+      assert.equal(conflict.step, 'revision_conflict', conflict.message)
+      assert.match(conflict.message, /从 1 变为 2.*重新登录一次/)
+      assert.equal(await blocked(id), false)
+      await stop(); await start(); await rescan(); assert.equal(starts.length, started + 1)
+      queueState().auto_attempts[id].at = Date.now() - 61000
+      if (id === 'auto_host_recovered') {
+        a.status = 'normal'; await rescan(); assert.equal(starts.length, started + 1)
+        assert.equal(queueState().auto_attempts[id], undefined)
+        accounts.splice(accounts.indexOf(a), 1)
+        check('Host recovery retires the pending conflict without logging in again')
+        continue
+      }
+      await rescan(); assert.equal(starts.length, started + 2)
+      assert.notEqual(job(id).requestId, first)
+      if (id === 'same_auto_refresh') {
+        assert.equal((await finish(id)).status, 'success')
+        assert.equal(saves.length, saved + 1); assert.equal(revisions.get(id), 3)
+        assert.equal(typeof queueState().auto_attempts[id], 'number')
+        check('Workspace revision race discards the stale result and reauthenticates once after restart, cooldown and matching error')
+      } else {
+        revisions.set(id, 3)
+        assert.equal((await finish(id)).status, 'review'); assert.ok(await blocked(id))
+        await rescan(); assert.equal(starts.length, started + 2); assert.equal(completes.length, completed)
+        await submit([id]); assert.equal((await finish(id)).status, 'success'); assert.equal(await blocked(id), false)
+        check('Repeated native revision races require manual recovery, with no stale callback replay')
+      }
+    }
+    accounts.splice(accounts.indexOf(a), 1)
+  }
+  await request('config', { enabled: true, automation: { ...raceConfig, enabled: false } })
+  check('Concurrent configuration changes and workspace switches remain blocked even if the revision also advanced')
   const quotaPaused = proxyAccount('quota_paused'); quotaPaused.status = 'quota_paused'; quotaPaused.planType = 'free'; quotaPaused.groups = [{ id: 'quota-only', name: 'Quota only' }]
   const quotaConfig = { ...autoConfig, groupIds: ['quota-only'] }
   assert.equal((await request('accounts')).value.accounts.find(a => a.id === quotaPaused.id).status, 'quota_paused')
