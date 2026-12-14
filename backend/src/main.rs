@@ -7,6 +7,7 @@ mod host;
 mod importing;
 mod logout;
 mod proxies;
+mod proxy_http;
 mod recovery;
 mod worker;
 
@@ -203,6 +204,19 @@ struct ReauthEmailCode {
     code: String,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ImportPhone {
+    request_id: String,
+    action: PhoneAction,
+    value: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PhoneAction {
+    Send,
+    Verify,
+}
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     enabled: bool,
@@ -268,6 +282,7 @@ fn registration() -> ManagementRegistration {
             ("GET", "api/options"),
             ("POST", "api/import"),
             ("POST", "api/import-batch"),
+            ("POST", "api/import-phone"),
             ("GET", "api/email-changes"),
             ("GET", "api/email-settings"),
             ("POST", "api/email-settings"),
@@ -379,21 +394,6 @@ async fn detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
     a["_proxyBinding"] = proxies::binding(host, &a).await?;
     Ok(a)
 }
-async fn proxy(host: &HostClient, a: &Value) -> Result<String, PluginFault> {
-    let Some(endpoint) = proxies::endpoint(a)? else {
-        return Ok(String::new());
-    };
-    let require_auth = a["_proxyBinding"]["hasAuthentication"]
-        .as_bool()
-        .ok_or_else(|| fault("无法确认原账号代理认证状态"))?;
-    let address = if require_auth {
-        proxies::export_url(host, a).await?
-    } else {
-        endpoint.to_owned()
-    };
-    proxies::validate_url(&address, endpoint, require_auth)?;
-    Ok(address)
-}
 async fn rows(host: &HostClient) -> Result<Value, PluginFault> {
     let mut rows = vec![];
     for page in 1..=100u16 {
@@ -443,6 +443,28 @@ fn protocol_error(code: &str) -> &'static str {
     }
 }
 impl Manager {
+    fn login_worker(
+        &mut self,
+        queue: &Queue,
+        request_id: &str,
+        kind: &str,
+    ) -> Result<&mut worker::Worker, PluginFault> {
+        if !queue.enabled
+            || !queue.jobs.iter().any(|job| {
+                job.request_id == request_id && job.kind == kind && job.status == "running"
+            })
+        {
+            return Err(fault("授权会话已结束"));
+        }
+        self.worker
+            .as_mut()
+            .filter(|worker| {
+                worker.request_id == request_id
+                    && now().saturating_sub(worker.started) <= JOB_TIMEOUT_MS
+            })
+            .ok_or_else(|| fault("授权会话已结束"))
+    }
+
     async fn recover(&mut self, host: &HostClient) -> Result<(), PluginFault> {
         if self.recovered {
             return Ok(());
@@ -469,7 +491,7 @@ impl Manager {
     }
     async fn tick(&mut self, host: &HostClient) -> Result<(), PluginFault> {
         self.recover(host).await?;
-        email_change::tick(self, host).await?;
+        email_change::tick(self, host, true).await?;
         if self.email_change.is_some() {
             return Ok(());
         }
@@ -484,6 +506,11 @@ impl Manager {
             let loaded = host::load(host).await?;
             queue = loaded.0;
             return self.start_queued(host, queue, loaded.1).await;
+        }
+        if let Some(current) = self.worker.as_mut()
+            && queue.jobs.iter().any(|job| job.request_id == current.request_id && job.status == "running")
+        {
+            current.forward_requests(host, JOB_TIMEOUT_MS).await?;
         }
         if let Some(mut current) = self.worker.take() {
             let (output, logs) = {
@@ -734,11 +761,11 @@ impl Manager {
                 {
                     return Err(fault("账号已不再异常，跳过凭据版本冲突重试"));
                 }
-                let proxy=proxy(host,&a).await?;
+                let proxy=proxies::account_route(&a)?;
                 let start=admin(host,"POST","/api/admin/accounts/oauth/start",Some(json!({"provider":"openai","name":a["name"],"accountId":a["id"]}))).await?;
                 let flow=start["flowId"].as_str().ok_or_else(||fault("RS 授权流程无效"))?.to_owned();
-                let input=json!({"mode":"reauth","emailCodePolicy":queue.email_code_policy,"notes":a["notes"],"email":a["email"],"proxy":proxy,"authorizationUrl":start["authorizationUrl"],"accountId":a["accountId"],"userId":a["userId"],"forceWorkspaceId":job.force_workspace_id,"forceFree":job.free_fallback,"detectWorkspaces":job.kind == "workspace","requireOriginalWorkspace":job.selection_original_workspace_id.is_some() && job.force_workspace_id.is_none()});
-                self.runtime.start(input,flow,json!({"settings":settings(&a),"credentialRevision":a["_credentialRevision"]}),job.request_id.clone()).await
+                let input=json!({"mode":"reauth","emailCodePolicy":queue.email_code_policy,"notes":a["notes"],"email":a["email"],"authorizationUrl":start["authorizationUrl"],"accountId":a["accountId"],"userId":a["userId"],"forceWorkspaceId":job.force_workspace_id,"forceFree":job.free_fallback,"detectWorkspaces":job.kind == "workspace","requireOriginalWorkspace":job.selection_original_workspace_id.is_some() && job.force_workspace_id.is_none()});
+                self.runtime.start(input,proxy,flow,json!({"settings":settings(&a),"credentialRevision":a["_credentialRevision"]}),job.request_id.clone()).await
             }.await;
             match result {
                 Ok(worker) => self.worker = Some(worker),
@@ -813,7 +840,7 @@ async fn handle(
     ]
     .contains(&call.request.path.as_str())
     {
-        email_change::tick(manager, &call.host).await?;
+        email_change::tick(manager, &call.host, false).await?;
         return email_change::action(manager, &call.host, &call.request.path, &call.payload).await;
     }
     if manager.email_change.is_some()
@@ -883,27 +910,23 @@ async fn handle(
         "api/reauth-email-code" => {
             let request: ReauthEmailCode =
                 serde_json::from_slice(&call.payload).map_err(|_| fault("验证码请求格式无效"))?;
-            if request.code.len() != 6 || !request.code.bytes().all(|c| c.is_ascii_digit()) {
-                return Err(fault("请输入六位邮箱验证码"));
-            }
-            if !queue.enabled
-                || !queue.jobs.iter().any(|job| {
-                    job.request_id == request.request_id
-                        && job.kind == "reauth"
-                        && job.status == "running"
-                })
-            {
-                return Err(fault("授权会话已结束"));
-            }
-            let worker = manager
-                .worker
-                .as_mut()
-                .filter(|worker| {
-                    worker.request_id == request.request_id
-                        && now().saturating_sub(worker.started) <= JOB_TIMEOUT_MS
-                })
-                .ok_or_else(|| fault("授权会话已结束"))?;
-            worker.submit_reauth_email_code(&request.code).await?;
+            manager
+                .login_worker(&queue, &request.request_id, "reauth")?
+                .submit_login_input(worker::LoginInput::EmailCode(request.code))
+                .await?;
+            return Ok(json!({"ok":true}));
+        }
+        "api/import-phone" => {
+            let request: ImportPhone = serde_json::from_slice(&call.payload)
+                .map_err(|_| fault("手机验证请求格式无效"))?;
+            let input = match request.action {
+                PhoneAction::Send => worker::LoginInput::Phone(request.value),
+                PhoneAction::Verify => worker::LoginInput::SmsCode(request.value),
+            };
+            manager
+                .login_worker(&queue, &request.request_id, "import")?
+                .submit_login_input(input)
+                .await?;
             return Ok(json!({"ok":true}));
         }
         "api/import" => {

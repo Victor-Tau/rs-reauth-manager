@@ -3,7 +3,7 @@ import type { ImportProxy } from '../types'
 export function proxyAddress(proxy: ImportProxy, username: string, password: string, fullUrl: string): string {
   const address = fullUrl.trim()
   if (address && (username || password)) throw new Error('代理用户名和密码与完整地址只需填写一种')
-  if (!address && !username && !password && proxy.accountCount !== 0) return ''
+  if (!address && !username && !password) return ''
   if (!address && (!username || !password)) throw new Error('请填写所选代理的用户名和密码，或粘贴完整认证地址')
   let endpoint: URL, url: URL
   try {

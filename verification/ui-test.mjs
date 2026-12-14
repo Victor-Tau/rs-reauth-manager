@@ -63,9 +63,15 @@ try {
           jobs = [{ requestId: `${data.requestId}:fixture`, accountId: 'fixture', status: 'queued', step: 'queued', message: '', startedAt: null, finishedAt: null }]
           result = { jobs }
         }
-        else if (input.path === 'api/options') result = { groups: [{ id: 'g1', name: '测试组' }], proxies: [{ id: 'p1', name: '测试代理', endpoint: 'http://127.0.0.1:21001', enabled: true, hasAuthentication: false }] }
+        else if (input.path === 'api/options') result = { groups: [{ id: 'g1', name: '测试组' }], proxies: [{ id: 'p1', name: '测试代理', endpoint: 'http://127.0.0.1:21001', enabled: true, hasAuthentication: true, accountCount: 0 }] }
         else if (input.path === 'api/import') {
-          jobs.push({ requestId: `${data.requestId}:import`, accountId: 'imported-account', kind: 'import', status: 'success', step: 'success', message: '账号已导入 CPR，参数校验通过', startedAt: 1, finishedAt: 2, logs: [{ at: 1, message: '授权确认 · 收到响应 · HTTP 200' }] }); result = { jobs }
+          jobs.push({ requestId: `${data.requestId}:import`, label: data.email, accountId: '', kind: 'import', status: 'running', step: 'import_phone', message: '', startedAt: 1, finishedAt: null }); result = { jobs }
+        }
+        else if (input.path === 'api/import-phone') {
+          const job = jobs.find(j => j.requestId === data.requestId)
+          if (data.action === 'send') job.step = 'import_sms_code'
+          else Object.assign(job, { accountId: 'imported-account', status: 'success', step: 'success', message: '账号已导入 CPR，参数校验通过', finishedAt: 2, logs: [{ at: 1, message: '授权确认 · 收到响应 · HTTP 200' }] })
+          result = { ok: true }
         }
         else if (input.path === 'api/import-batch') {
           jobs.push(...data.accounts.map((a, i) => ({ requestId: `${data.requestId}:import:${i}`, label: a.email, accountId: `batch-account-${i}`, kind: 'import', status: 'success', step: 'success', message: '账号已导入 CPR，参数校验通过', startedAt: 1, finishedAt: 2 }))); result = { jobs }
@@ -169,6 +175,7 @@ try {
     assert.deepEqual(savedConfig, { enabled: true, intervalMinutes: 30, cooldownMinutes: 1, retryCount: 2, allGroups: false, groupIds: ['g1'], includeUngrouped: false, statuses: ['error'], allPlans: false, plans: ['free'], enabledOnly: true })
     await page.screenshot({ path: resolve(root, `.cache/reauth-ui/config-${width}.png`), fullPage: true })
     await scope.getByRole('button', { name: '账号导入', exact: true }).click()
+    assert.equal(await scope.getByLabel('导入手机验证').count(), 0)
     assert.equal(await scope.getByLabel('导入工作区 ID', { exact: true }).getAttribute('placeholder'), '留空默认使用返回列表中的首个工作区')
     assert.ok((await scope.getByLabel('导入账号模型列表').inputValue()).split('\n').includes('gpt-6.3-astra'))
     const pastedEmail = 'fixture+import@icloud.com', pastedPassword = 'fixture&password@@ value ', pastedSecret = 'GEZDGNBVGY3TQOJQ'
@@ -195,14 +202,46 @@ try {
     }
     await paste('粘贴登录资料', `${pastedEmail}----${pastedPassword}----${pastedSecret}`)
     await scope.getByRole('checkbox', { name: '测试组', exact: true }).locator('..').click()
+    await scope.getByRole('combobox', { name: '导入账号出站代理', exact: true }).click()
+    await scope.getByRole('option', { name: '测试代理 · http://127.0.0.1:21001', exact: true }).click()
+    await scope.getByText('CPR 自动处理代理认证，无需绑定账号或填写密码').waitFor()
+    assert.equal(await scope.getByLabel('代理密码', { exact: true }).count(), 0)
+    const manualProxy = scope.getByRole('checkbox', { name: '本次登录手动填写代理认证' }).locator('..')
+    await manualProxy.click()
+    await scope.getByLabel('代理密码', { exact: true }).fill('discard-me')
+    await manualProxy.click()
     await scope.getByRole('button', { name: '登录并导入 CPR', exact: true }).click()
     await scope.getByText('导入任务已提交，可在下方查看进度', { exact: true }).waitFor()
     assert.equal(await scope.getByLabel('导入账号密码', { exact: true }).inputValue(), '')
     assert.equal(await scope.getByLabel('导入账号 2FA 密钥', { exact: true }).inputValue(), '')
     const imported = await child.evaluate(() => JSON.parse(window.__calls.find(c => c.path === 'api/import').body))
+    assert.equal(imported.outboundProxyId, 'p1'); assert.equal(imported.loginProxyUrl, '')
     assert.equal(imported.email, pastedEmail); assert.equal(imported.password, pastedPassword); assert.equal(imported.totpSecret, pastedSecret)
     assert.equal(imported.settings.weight, 5); assert.equal(imported.settings.enabled, true); assert.equal(imported.workspaceId, '')
     assert.deepEqual(imported.settings.groupIds, ['g1']); assert.equal(imported.saveLoginNotes, true); assert.equal(imported.transport, 'prefer_websocket')
+    const phone = scope.getByLabel('导入验证手机号')
+    const sms = scope.getByLabel('六位短信验证码')
+    const send = scope.getByRole('button', { name: '发送短信验证码' })
+    await phone.waitFor()
+    assert.equal(await sms.count(), 0)
+    const phoneBox = await phone.boundingBox(), emailBox = await scope.getByLabel('导入账号邮箱').boundingBox()
+    assert.ok(width > 920 ? phoneBox.x > emailBox.x + emailBox.width : phoneBox.y < emailBox.y)
+    await phone.fill('1234')
+    assert.equal(await send.isDisabled(), true)
+    await phone.fill('+1 202 555 0123')
+    await send.click()
+    await sms.waitFor()
+    assert.equal(await phone.count(), 0)
+    const verify = scope.getByRole('button', { name: '验证并继续导入' })
+    await sms.fill('12345')
+    assert.equal(await verify.isDisabled(), true)
+    await sms.fill('012345')
+    await verify.click()
+    await sms.waitFor({ state: 'detached' })
+    assert.deepEqual(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/import-phone').map(c => JSON.parse(c.body))), [
+      { requestId: `${imported.requestId}:import`, action: 'send', value: '+12025550123' },
+      { requestId: `${imported.requestId}:import`, action: 'verify', value: '012345' }
+    ])
     await scope.getByText('详细日志（1）', { exact: true }).click()
     const importLog = scope.getByLabel('任务详细日志', { exact: true })
     await importLog.waitFor(); assert.match(await importLog.innerText(), /授权确认.*HTTP 200/)

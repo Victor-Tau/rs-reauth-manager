@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ZButton } from '@codex-proxy/ui/button'
 import { ZCard } from '@codex-proxy/ui/card'
+import ImportPhone from './ImportPhone.vue'
 import Notice from './Notice.vue'
 import ProxyAuthFields from './ProxyAuthFields.vue'
 import { ZCheckbox } from '@codex-proxy/ui/checkbox'
@@ -29,6 +30,16 @@ const batchMode = ref(false), batchText = ref(''), batchPrefix = ref('')
 const batchJobs = computed(() => batchPrefix.value ? props.jobs.filter(j => j.requestId.startsWith(batchPrefix.value)) : [])
 const batchSummary = computed(() => ({ total: batchJobs.value.length, success: batchJobs.value.filter(j => j.status === 'success').length, pending: batchJobs.value.filter(isActive).length }))
 const pending = computed(() => props.jobs.some(isActive))
+const phoneJob = computed(() => props.enabled && props.jobs.find(j => j.kind === 'import' && j.status === 'running'
+  && ['import_phone', 'import_sms_sending', 'import_sms_code', 'import_sms_verifying'].includes(j.step)))
+watch(phoneJob, (current, previous) => {
+  if (!previous || current) return
+  const result = props.jobs.find(job => job.requestId === previous.requestId)
+  if (result && ['failed', 'review', 'interrupted'].includes(result.status)) {
+    message.value = ''
+    error.value = [result.label, result.message].filter(Boolean).join(' · ')
+  }
+})
 const imports = computed(() => [...props.jobs].filter(j => j.kind === 'import').reverse().slice(0, 100))
 const proxyOptions = computed(() => [{ value: '', label: '直连（不使用代理）' }, ...options.value.proxies.map(p => ({ value: p.id, label: `${p.name} · ${p.endpoint}${p.enabled ? '' : '（已禁用）'}`, disabled: !p.enabled }))])
 const selectedProxy = computed(() => options.value.proxies.find(p => p.id === proxyId.value))
@@ -93,53 +104,56 @@ async function stopQueue() {
 onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.clear(); batchText.value = '' })
 </script>
 <template>
-  <section class="settings-page" aria-label="账号导入">
+  <section class="settings-page" :class="{ 'import-verification': phoneJob }" aria-label="账号导入">
     <div><h2 class="page-title">账号导入</h2><p class="muted">使用邮箱、密码和 2FA 验证器密钥登录，并通过 CPR 原生 OAuth 流程创建账号</p></div>
     <Notice v-if="!props.enabled" tone="warning">请先开启页面顶部的插件总开关</Notice>
-    <Notice v-if="pending" tone="info">当前有授权任务正在执行，请等待队列结束后导入</Notice>
+    <Notice v-if="pending && !phoneJob" tone="info">当前有授权任务正在执行，请等待队列结束后导入</Notice>
     <Notice v-if="error" role="alert" tone="danger">{{ error }}</Notice><Notice v-if="message" role="status" tone="success">{{ message }}</Notice>
     <div><ZButton :loading="loading" :disabled="busy" @click="load">刷新分组与代理</ZButton></div>
-    <form autocomplete="off" @submit.prevent="submit">
-      <fieldset class="settings-fields" :disabled="busy || !ready || !props.enabled">
-        <ZCard as="div" class="settings-card" title="登录资料" description="密码与 2FA 密钥只在内存中使用，提交成功或离开页面时清空">
-          <div class="settings-fields">
-            <ZCheckbox v-model="batchMode" label="批量导入（一行一个账号）" />
-            <label v-if="batchMode" class="field-label">批量登录资料<ZTextarea v-model="batchText" :rows="8" :maxlength="131072" autocomplete="off" spellcheck="false" placeholder="邮箱----密码----Base32 2FA 密钥，每行一个账号" aria-label="批量登录资料" /><small>每批最多 100 个账号，忽略空行和首尾空白，共用下方参数，账号名称使用各自邮箱，资料仅暂存内存</small></label>
-            <label v-else class="field-label">粘贴登录资料<ZInput :model-value="''" type="password" autocomplete="new-password" placeholder="邮箱----密码----2FA 密钥" aria-label="粘贴登录资料" @paste.prevent="pasteCredentials" /><small>整行粘贴到此处或邮箱栏，自动填写下方登录资料，多个账号请勾选批量导入</small></label>
-            <div v-if="!batchMode" class="form-grid">
-              <label class="field-label">邮箱<ZInput v-model="email" type="email" autocomplete="off" aria-label="导入账号邮箱" @paste="pasteCredentials" /></label>
-              <label class="field-label">账号名称<ZInput v-model="name" placeholder="留空使用邮箱" aria-label="导入账号名称" /></label>
-              <label class="field-label">密码<ZInput v-model="password" type="password" autocomplete="new-password" aria-label="导入账号密码" /></label>
-              <label class="field-label">2FA 密钥<ZInput v-model="secret" type="password" autocomplete="new-password" placeholder="Base32 验证器密钥，非六位动态码" aria-label="导入账号 2FA 密钥" /></label>
+    <div class="import-layout">
+      <ImportPhone v-if="phoneJob" :key="phoneJob.requestId + ':' + phoneJob.step" :job="phoneJob" @submitted="emit('submitted')" />
+      <form autocomplete="off" @submit.prevent="submit">
+        <fieldset class="settings-fields" :disabled="busy || !ready || !props.enabled">
+          <ZCard as="div" class="settings-card" title="登录资料" description="密码与 2FA 密钥只在内存中使用，提交成功或离开页面时清空">
+            <div class="settings-fields">
+              <ZCheckbox v-model="batchMode" label="批量导入（一行一个账号）" />
+              <label v-if="batchMode" class="field-label">批量登录资料<ZTextarea v-model="batchText" :rows="8" :maxlength="131072" autocomplete="off" spellcheck="false" placeholder="邮箱----密码----Base32 2FA 密钥，每行一个账号" aria-label="批量登录资料" /><small>每批最多 100 个账号，忽略空行和首尾空白，共用下方参数，账号名称使用各自邮箱，资料仅暂存内存</small></label>
+              <label v-else class="field-label">粘贴登录资料<ZInput :model-value="''" type="password" autocomplete="new-password" placeholder="邮箱----密码----2FA 密钥" aria-label="粘贴登录资料" @paste.prevent="pasteCredentials" /><small>整行粘贴到此处或邮箱栏，自动填写下方登录资料，多个账号请勾选批量导入</small></label>
+              <div v-if="!batchMode" class="form-grid">
+                <label class="field-label">邮箱<ZInput v-model="email" type="email" autocomplete="off" aria-label="导入账号邮箱" @paste="pasteCredentials" /></label>
+                <label class="field-label">账号名称<ZInput v-model="name" placeholder="留空使用邮箱" aria-label="导入账号名称" /></label>
+                <label class="field-label">密码<ZInput v-model="password" type="password" autocomplete="new-password" aria-label="导入账号密码" /></label>
+                <label class="field-label">2FA 密钥<ZInput v-model="secret" type="password" autocomplete="new-password" placeholder="Base32 验证器密钥，非六位动态码" aria-label="导入账号 2FA 密钥" /></label>
+              </div>
+              <label class="field-label">工作区 ID（可选）<ZInput v-model="workspace" placeholder="留空默认使用返回列表中的首个工作区" aria-label="导入工作区 ID" /><small>手动填写时优先使用指定工作区，默认不区分 Team 或个人套餐</small></label>
             </div>
-            <label class="field-label">工作区 ID（可选）<ZInput v-model="workspace" placeholder="留空默认使用返回列表中的首个工作区" aria-label="导入工作区 ID" /><small>手动填写时优先使用指定工作区，默认不区分 Team 或个人套餐</small></label>
-          </div>
-        </ZCard>
-        <ZCard as="div" class="settings-card" title="账号参数" description="与 CPR 官方 OAuth 编辑账号参数一致">
-          <div class="settings-fields">
-            <div class="form-grid">
-              <label class="field-label">上游传输方式<ZSelect v-model="transport" :options="[{ value: 'prefer_websocket', label: 'WS' }, { value: 'http', label: 'SSE' }]" aria-label="上游传输方式" /></label>
-              <label class="field-label">出站代理<ZSelect v-model="proxyId" :options="proxyOptions" aria-label="导入账号出站代理" /></label>
-              <label class="field-label">并发限制<ZInput v-model="concurrency" type="number" min="1" max="4294967295" placeholder="留空使用默认值" aria-label="导入账号并发限制" /></label>
-              <label class="field-label">权重<ZInput v-model="weight" type="number" min="1" max="100" aria-label="导入账号权重" /></label>
+          </ZCard>
+          <ZCard as="div" class="settings-card" title="账号参数" description="与 CPR 官方 OAuth 编辑账号参数一致">
+            <div class="settings-fields">
+              <div class="form-grid">
+                <label class="field-label">上游传输方式<ZSelect v-model="transport" :options="[{ value: 'prefer_websocket', label: 'WS' }, { value: 'http', label: 'SSE' }]" aria-label="上游传输方式" /></label>
+                <label class="field-label">出站代理<ZSelect v-model="proxyId" :options="proxyOptions" aria-label="导入账号出站代理" /></label>
+                <label class="field-label">并发限制<ZInput v-model="concurrency" type="number" min="1" max="4294967295" placeholder="留空使用默认值" aria-label="导入账号并发限制" /></label>
+                <label class="field-label">权重<ZInput v-model="weight" type="number" min="1" max="100" aria-label="导入账号权重" /></label>
+              </div>
+              <ProxyAuthFields v-if="selectedProxy?.hasAuthentication" :key="selectedProxy.id + selectedProxy.endpoint" ref="proxyAuth" :proxy="selectedProxy" />
+              <ZSwitch v-model="enabled" label="导入完成后启用调度" aria-label="导入完成后启用调度" />
+              <div class="field-block"><h3>所属分组</h3><div class="choice-grid"><ZCheckbox v-for="g in options.groups" :key="g.id" :model-value="groupIds.includes(g.id)" :label="g.name" @change="selectGroup(g.id, $event)" /><span v-if="!options.groups.length" class="muted">暂无分组，导入为未分组账号</span></div></div>
+              <label class="field-label">模型 ID（仅允许以下模型）<ZTextarea v-model="models" :rows="10" placeholder="每行一个精确模型 ID，不支持通配符" aria-label="导入账号模型列表" /><small>默认已填入常用模型，可增删，导入账号只允许调用列表中的模型</small></label>
             </div>
-            <ProxyAuthFields v-if="selectedProxy?.hasAuthentication" :key="selectedProxy.id + selectedProxy.endpoint" ref="proxyAuth" :proxy="selectedProxy" />
-            <ZSwitch v-model="enabled" label="导入完成后启用调度" aria-label="导入完成后启用调度" />
-            <div class="field-block"><h3>所属分组</h3><div class="choice-grid"><ZCheckbox v-for="g in options.groups" :key="g.id" :model-value="groupIds.includes(g.id)" :label="g.name" @change="selectGroup(g.id, $event)" /><span v-if="!options.groups.length" class="muted">暂无分组，导入为未分组账号</span></div></div>
-            <label class="field-label">模型 ID（仅允许以下模型）<ZTextarea v-model="models" :rows="10" placeholder="每行一个精确模型 ID，不支持通配符" aria-label="导入账号模型列表" /><small>默认已填入常用模型，可增删，导入账号只允许调用列表中的模型</small></label>
-          </div>
-        </ZCard>
-        <ZCard as="div" class="settings-card" title="备注与提交">
-          <div class="settings-fields">
-            <ZCheckbox v-model="saveLogin" label="将登录资料保存到 CPR 账号备注，供后续自动重新授权使用" />
-            <p v-if="saveLogin" class="muted">账号备注将保存为 邮箱----密码----2FA，仅在 CPR 中保存，备注最长 500 字</p>
-            <label class="field-label" v-else>备注<ZTextarea v-model="notes" :rows="3" :maxlength="500" placeholder="最多 500 字" aria-label="导入账号备注" /></label>
-            <Notice tone="info">账号按行串行处理，单号失败不阻止后续账号，结果不确定时不自动重试该号，未指定工作区默认选择首个，刷新页面后队列继续，插件重启后剩余资料失效</Notice>
-            <div class="form-actions"><ZButton type="primary" :loading="busy" :disabled="pending || !ready || !props.enabled" @click="submit">{{ batchMode ? '批量登录并导入 CPR' : '登录并导入 CPR' }}</ZButton><span v-if="submittedJob" role="status">{{ progress(submittedJob) }} · {{ submittedJob.message }}</span></div>
-          </div>
-        </ZCard>
-      </fieldset>
-    </form>
+          </ZCard>
+          <ZCard as="div" class="settings-card" title="备注与提交">
+            <div class="settings-fields">
+              <ZCheckbox v-model="saveLogin" label="将登录资料保存到 CPR 账号备注，供后续自动重新授权使用" />
+              <p v-if="saveLogin" class="muted">账号备注将保存为 邮箱----密码----2FA，仅在 CPR 中保存，备注最长 500 字</p>
+              <label class="field-label" v-else>备注<ZTextarea v-model="notes" :rows="3" :maxlength="500" placeholder="最多 500 字" aria-label="导入账号备注" /></label>
+              <Notice tone="info">账号按行串行处理，单号失败不阻止后续账号，结果不确定时不自动重试该号，未指定工作区默认选择首个，刷新页面后队列继续，插件重启后剩余资料失效</Notice>
+              <div class="form-actions"><ZButton type="primary" :loading="busy" :disabled="pending || !ready || !props.enabled" @click="submit">{{ batchMode ? '批量登录并导入 CPR' : '登录并导入 CPR' }}</ZButton><span v-if="submittedJob" role="status">{{ progress(submittedJob) }} · {{ submittedJob.message }}</span></div>
+            </div>
+          </ZCard>
+        </fieldset>
+      </form>
+    </div>
     <Notice v-if="batchSummary.total" tone="info">本批 {{ batchSummary.total }} 个，成功 {{ batchSummary.success }} 个，待处理 {{ batchSummary.pending }} 个，其他结果 {{ batchSummary.total - batchSummary.success - batchSummary.pending }} 个</Notice>
     <div v-if="pending"><ZButton :disabled="busy" @click="stopQueue">停止导入及当前队列</ZButton></div>
     <ZCard v-if="imports.length" as="div" class="import-history" title="最近导入任务"><article v-for="j in imports" :key="j.requestId" class="import-result"><span v-if="j.label">{{ j.label }}</span><strong :class="{ danger: ['review', 'failed', 'interrupted'].includes(j.status), success: j.status === 'success' }">{{ progress(j) }}</strong><span>{{ j.message || '正在处理' }}</span><ZButton v-for="choice in j.workspaceChoices || []" :key="choice.id" size="small" :disabled="busy" @click="workspace = choice.id">使用工作区 {{ choice.name ? `${choice.name}（${choice.id}）` : choice.id }}</ZButton><code v-if="j.accountId" class="mono">{{ j.accountId }}</code><time>{{ displayTime(j.finishedAt || j.startedAt) }}</time><JobLogs :job="j" /></article></ZCard>

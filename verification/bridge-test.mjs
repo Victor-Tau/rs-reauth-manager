@@ -59,12 +59,20 @@ try {
   await assert.rejects(api.setConfig(true), /验证码处理配置无效/)
 
   handler = () => json({ jobs: [], enabled: false, emailCodePolicy: 'wait' })
-  assert.deepEqual(await api.jobs(), { jobs: [], enabled: false, emailCodePolicy: 'wait' })
+  assert.deepEqual(await api.jobs(), { jobs: [], blockedAccountIds: [], enabled: false, emailCodePolicy: 'wait' })
   check('Plugin switch saves through the management bridge and validates persisted state')
   handler = () => json({ jobs: [] })
   await api.importBatch('batch-request', [])
   assert.equal(calls.at(-1).path, 'api/import-batch'); assert.deepEqual(JSON.parse(calls.at(-1).body), { requestId: 'batch-request', accounts: [] })
   check('Batch import bridge uses the dedicated route and preserves the batch request identity')
+  handler = () => json({ ok: true })
+  for (const [action, value] of [['send', '+12025550123'], ['verify', '054321']]) {
+    await api.importPhone('import-job', action, value)
+    assert.equal(calls.at(-1).path, 'api/import-phone')
+    assert.equal(calls.at(-1).method, 'POST')
+    assert.deepEqual(JSON.parse(calls.at(-1).body), { requestId: 'import-job', action, value })
+  }
+  check('Import SMS requests keep the phone number and code in separate POST bodies')
   const emailRecord = { requestId: 'email-job', email: 'old@example.com', newEmail: 'new@example.com', status: 'running', step: 'email_code', message: '输入验证码', createdAt: 1, hasCredentials: false }
   handler = () => json({ records: [emailRecord] })
   assert.deepEqual((await api.emailChanges()).records, [emailRecord])

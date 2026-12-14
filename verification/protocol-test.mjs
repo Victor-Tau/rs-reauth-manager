@@ -64,8 +64,35 @@ function send(input, payload = Buffer.alloc(0)) {
   head.writeUInt32BE(json.length); head.writeBigUInt64BE(BigInt(request.length + encoded.length + payload.length), 4)
   child.stdin.write(Buffer.concat([head, json, request, encoded, payload]))
 }
+const proxyCalls = []
 const result = (id, value = {}, payload) => send({ type: 'result', id, result: value }, payload)
 async function callback(meta, payload) {
+  if (meta.method === 'host.http.proxy') {
+    const { proxy_id, request } = meta.params
+    assert.ok(proxies.some(p => p.id === proxy_id && p.enabled))
+    proxyCalls.push(proxy_id)
+    const headers = Object.fromEntries(request.headers.map(([k,v]) => [k, Buffer.from(v).toString()]))
+    for (const name of ['connection', 'host', 'content-length', 'proxy-authorization']) assert.ok(!(name in headers))
+    if (proxy_id === 'broken') return result(meta.id, { invalid: 'fixture-password' })
+    const first = request.method === 'POST'
+    if (first) {
+      assert.equal(request.url, 'https://auth.openai.com/fixture')
+      assert.equal(payload.toString(), 'demo=1')
+    } else {
+      assert.equal(request.method, 'GET')
+      assert.equal(request.url, 'https://auth.openai.com/next')
+      assert.equal(headers.cookie, 'one=fixture-cookie; two=2')
+    }
+    const replyHeaders = first ? [['location', '/next'], ['set-cookie', 'one=fixture-cookie; Path=/'], ['set-cookie', 'two=2; Path=/']] : [['content-type', 'application/json']]
+    const stream = randomUUID()
+    handles.set(stream, first ? [] : [Buffer.from('{"ok":'), Buffer.from('true}')])
+    return result(meta.id, { status: first ? 302 : 200, http_version: 'HTTP/1.1', stream, trailers: [], headers: replyHeaders.map(([k,v]) => [k, [...Buffer.from(v)]]) })
+  }
+  if (meta.method === 'host.http.stream_read') {
+    const chunk = handles.get(meta.params.stream).shift()
+    if (!chunk) handles.delete(meta.params.stream)
+    return result(meta.id, { eof: !chunk }, chunk)
+  }
   const data = payload.length ? JSON.parse(payload.toString()) : meta.params
   if (meta.method === 'host.auth.get_runtime') { assert.ok(payload.length); assert.deepEqual(meta.params, {}); return result(meta.id, {}, { account_id: data.account_id, provider_id: 'openai', credential_revision: revisions.get(data.account_id), credential_state: data.account_id === 'same_expired' ? 'expired' : 'ready' }) }
   if (meta.method === 'host.auth.get') {
@@ -109,6 +136,7 @@ async function callback(meta, payload) {
     assert.equal(data.expected_version, old?.version ?? null)
     const version = (old?.version || 0) + 1
     const serialized = JSON.stringify(data.value)
+    assert.doesNotMatch(serialized, /12025550123|"054321"/)
     assert.ok(Buffer.byteLength(serialized) <= 262144, 'Private state exceeds the manifest value limit')
     for (const secret of ['fixture-password', 'fixture:pass', 'secret-code', 'refreshToken', 'authorizationUrl', 'callbackUrl', 'fallback-private-rt', 'access_token', 'id_token', 'refresh_token', 'fixture-cookie']) {
       if (data.key === 'email-changes' && secret === 'fixture-password') {
@@ -138,22 +166,7 @@ async function callback(meta, payload) {
     else if (url.pathname === '/api/admin/account-groups/options') dataReply = pageOf(groups, Number(url.searchParams.get('page')), 200)
     else if (url.pathname === '/api/admin/accounts') { assert.equal(meta.params.method, 'GET'); dataReply = { items: accounts } }
     else if (url.pathname === '/api/admin/accounts/detail') { assert.equal(meta.params.method, 'GET'); dataReply = { account: accounts.find(a => a.id === url.searchParams.get('accountId')), credentialConfiguration: { transport: importTransports.get(url.searchParams.get('accountId')) || 'http' } } }
-    else if (url.pathname === '/api/admin/accounts/export') {
-      assert.equal(meta.params.method, 'GET'); assert.equal(url.searchParams.get('confirm'), 'export_sensitive_accounts')
-      const id = url.searchParams.get('accountIds'); assert.ok(!id.includes(','))
-      const a = accounts.find(a => a.id === id)
-      assert.ok(a.outboundProxyEndpoint, 'Direct accounts must not export proxy credentials')
-      assert.notEqual(id, 'proxy_no_auth', 'Unauthenticated proxies must not require account export')
-      // CPR 3.66 FileAccount has no local id. accountId identifies the upstream workspace.
-      const exported = {
-        authenticationKind: a.authenticationKind, label: a.name, email: a.email,
-        accountId: a.accountId ?? null, userId: a.userId ?? null, planType: a.planType,
-        outboundProxyUrl: 'http://fixture:pass@127.0.0.1:21001', credentials: { refreshToken: 'old-secret-rt' }
-      }
-      if (id === 'proxy_wrong_workspace') exported.accountId = 'another-workspace'
-      if (id === 'proxy_wrong_endpoint') exported.outboundProxyUrl = 'http://fixture:pass@127.0.0.1:21002'
-      dataReply = { version: 1, documents: [{ provider: a.provider, accounts: [exported] }] }
-    }
+    else if (url.pathname === '/api/admin/accounts/export') assert.fail('Platform proxies must never export accounts')
     else if (url.pathname === '/api/admin/accounts/oauth/start') {
       assert.equal(meta.params.method, 'POST'); starts.push(structuredClone(data)); status = 201
       if ('accountId' in data) { assert.deepEqual(Object.keys(data).sort(), ['accountId', 'name', 'provider']); dataReply = { flowId: `flow_${data.accountId}`, authorizationUrl: nativeAuthorization } }
@@ -242,7 +255,7 @@ const check = name => { passed++; console.log(`PASS ${name}`) }
 try {
   await start()
   check('RPC v7 handshake uses SDK default stage budgets')
-  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 23); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
+  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 24); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-phone')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
   const largeContext = { method: 'GET', uri: '/plugin/api/jobs', http_version: 'HTTP/1.1', headers: [{ name: 'x-fixture', value: Buffer.alloc(70000, 'x').toString('base64') }], peer_addr: null, client_ip: null }
   const contextual = await call('management.handle', { method: 'GET', path: 'api/jobs', query: '', content_type: null, headers: [] }, Buffer.alloc(0), 'management', largeContext)
   assert.equal(contextual.result.status, 200); assert.ok(!contextual.payload.includes('fixture-private-context')); check('RPC v7 carries large request context separately from metadata and business JSON')
@@ -276,15 +289,6 @@ try {
     const old = starts.length; await submit([a.id]); assert.equal((await finish(a.id)).status, 'failed'); assert.equal(starts.length, old)
   }
   check('Missing or malformed proxy state is not treated as permission to connect directly')
-  for (const id of ['proxy_wrong_workspace', 'proxy_wrong_endpoint']) {
-    proxyAccount(id)
-    const before = starts.length
-    await submit([id])
-    assert.equal((await finish(id)).status, 'failed')
-    assert.match(job(id).message, /不匹配|不一致/)
-    assert.equal(starts.length, before)
-  }
-  check('Mismatched CPR export identity or endpoint blocks login before OAuth')
   const noAuth = proxyAccount('proxy_no_auth')
   proxies[0].hasAuthentication = false
   await submit([noAuth.id])
@@ -297,6 +301,7 @@ try {
   check('Switching a direct account to a proxy during login prevents stale writeback')
   const offProxy = { ...proxies[0], id: 'proxy_disabled', enabled: false }; proxies.unshift(offProxy)
   const exact = proxyAccount('proxy_exact_binding'); await submit([exact.id]); assert.equal((await finish(exact.id)).status, 'success'); check('Same endpoint with different proxy credentials is resolved by exact account membership')
+  assert.deepEqual(proxyCalls, ['proxy_default', 'proxy_default'])
   const off = proxyAccount('proxy_disabled_account'); accountProxies.set(off.id, offProxy.id)
   const beforeDisabled = starts.length; await submit([off.id]); assert.equal((await finish(off.id)).status, 'failed'); assert.match(job(off.id).message, /代理已禁用/); assert.equal(starts.length, beforeDisabled); check('Disabled managed proxy blocks login even while the account still exposes its endpoint')
   const unknown = proxyAccount('proxy_unknown_binding'); accountProxies.set(unknown.id, 'unknown_proxy')
@@ -565,6 +570,33 @@ try {
     for (let i = 0; i < 100; i++) { await tick(); const j = records.get('queue').value.jobs.find(j => j.requestId === `${requestId}${suffix}`); if (!['queued', 'running'].includes(j.status)) return j; await new Promise(r => setTimeout(r, 20)) }
     throw new Error('Import did not finish')
   }
+  for (const id of ['unbound', 'broken']) proxies.push({ ...proxies.find(p => p.id === 'proxy_default'), id, accountCount: 0 })
+  const unbound = importPayload('managed-unbound', { outboundProxyId: 'unbound' })
+  assert.equal((await request('import', unbound)).status, 200)
+  assert.equal((await finishImport(unbound.requestId)).status, 'success')
+  assert.deepEqual(proxyCalls.slice(-2), ['unbound', 'unbound'])
+  const stale = importPayload('managed-stale', { outboundProxyId: 'unbound' })
+  const beforeStale = proxyCalls.length
+  assert.equal((await request('import', stale)).status, 200)
+  proxies.find(p => p.id === 'unbound').revision++
+  const staleJob = await finishImport(stale.requestId)
+  assert.equal(staleJob.status, 'failed')
+  assert.match(staleJob.message, /CPR 代理/)
+  assert.equal(proxyCalls.length, beforeStale)
+  check('A changed proxy revision stops the worker before the next HTTP call')
+  const beforeBroken = completes.length
+  const broken = importPayload('managed-broken', { outboundProxyId: 'broken' })
+  assert.equal((await request('import', broken)).status, 200)
+  const stopped = await finishImport(broken.requestId)
+  assert.equal(stopped.status, 'failed'); assert.match(stopped.message, /CPR 代理/)
+  assert.equal(proxyCalls.filter(id => id === 'broken').length, 1)
+  assert.equal(completes.length, beforeBroken)
+  const manual = importPayload('manual-import', { loginProxyUrl: 'http://fixture:pass@127.0.0.1:21001' })
+  const beforeManual = proxyCalls.length
+  assert.equal((await request('import', manual)).status, 200)
+  assert.equal((await finishImport(manual.requestId)).status, 'success')
+  assert.equal(proxyCalls.length, beforeManual)
+  check('Unbound CPR proxy handles redirect cookies and response streams, transport failure stops, manual override stays local')
   const phoneImport = importPayload('diagnostic_phone'), beforePhoneImport = completes.length
   assert.equal((await request('import', phoneImport)).status, 200)
   const phoneJob = await finishImport(phoneImport.requestId)
@@ -608,6 +640,38 @@ try {
   const beforeChangedImport = completes.length; assert.equal((await finishImport(changedImport.requestId)).status, 'review'); assert.equal(completes.length, beforeChangedImport)
   check('Changing selected proxy during import stops before account creation')
   const batch = (...labels) => ({ requestId: randomUUID(), accounts: labels.map(label => importPayload(label)) })
+  async function waitForPhone(requestId, step) {
+    for (let i = 0; i < 100; i++) {
+      await tick()
+      if (records.get('queue').value.jobs.find(j => j.requestId === requestId)?.step === step) return
+      await sleep(20)
+    }
+    throw new Error('Missing SMS step ' + step)
+  }
+  const smsBatch = batch('sms-import-cancel', 'sms-import-success')
+  assert.equal((await request('import-batch', smsBatch)).status, 200)
+  const [firstId, secondId] = [0, 1].map(i => `${smsBatch.requestId}:import:${i}`)
+  const sendPhone = (requestId, value = '+12025550123') => request('import-phone', { requestId, action: 'send', value })
+  const verifyPhone = (requestId, value = '054321') => request('import-phone', { requestId, action: 'verify', value })
+  await waitForPhone(firstId, 'import_phone')
+  assert.equal((await sendPhone(secondId)).status, 400)
+  assert.equal((await sendPhone(firstId, '+01234')).status, 400)
+  assert.equal((await verifyPhone(firstId)).status, 400)
+  assert.equal((await sendPhone(firstId)).status, 200)
+  assert.equal((await sendPhone(firstId)).status, 400)
+  await waitForPhone(firstId, 'import_sms_code')
+  assert.equal((await request('cancel', { requestId: firstId })).status, 200)
+  await waitForPhone(secondId, 'import_phone')
+  assert.equal((await sendPhone(secondId)).status, 200)
+  await waitForPhone(secondId, 'import_sms_code')
+  assert.equal((await verifyPhone(firstId)).status, 400)
+  assert.equal((await verifyPhone(secondId, '1234ab')).status, 400)
+  assert.equal((await request('reauth-email-code', { requestId: secondId, code: '054321' })).status, 400)
+  assert.equal((await verifyPhone(secondId)).status, 200)
+  assert.equal((await verifyPhone(secondId)).status, 400)
+  assert.equal((await finishImport(smsBatch.requestId, ':import:1')).status, 'success')
+  assert.ok(!accounts.some(a => a.email === smsBatch.accounts[0].email))
+  check('Manual SMS input stays bound to one active import and step across cancellation and batch continuation')
   const badBatch = batch('batch-valid', 'batch-invalid'); badBatch.accounts[1].totpSecret = 'not-base32!'
   const beforeBadBatch = starts.length, beforeBadJobs = records.get('queue').value.jobs.length
   for (const value of [badBatch, { requestId: randomUUID(), accounts: [] }, batch('batch-duplicate', 'batch-duplicate'), batch('import-success'), { requestId: randomUUID(), accounts: Array.from({ length: 101 }, (_, i) => importPayload(`over-limit-${i}`)) }]) assert.equal((await request('import-batch', value)).status, 400)

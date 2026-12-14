@@ -10,6 +10,8 @@ STAGES = {
     '/api/accounts/mfa/verify': 'mfa_verify',
     '/api/accounts/email-otp/validate': 'email_verify',
     '/api/accounts/email-otp/send': 'email_send',
+    '/api/accounts/add-phone/send': 'phone_send',
+    '/api/accounts/phone-otp/validate': 'phone_verify',
     '/api/accounts/passwordless/send-otp': 'email_send',
     '/api/accounts/workspace/select': 'workspace',
     '/api/accounts/organization/select': 'organization',
@@ -30,6 +32,10 @@ REASONS = {
     'mfa_totp_verification_failed': ('mfa', 'mfa_verification_failed'),
     'mfa_primary_factor_required': ('human', 'primary_factor_required'),
     'phone_required': ('human', 'phone_required'),
+    'phone_challenge_invalid': ('human', 'phone_challenge_invalid'),
+    'phone_send_failed': ('human', 'phone_send_failed'),
+    'phone_verify_failed': ('human', 'phone_verify_failed'),
+    'phone_forbidden': ('human', 'phone_forbidden'),
     'add_phone_requires_sms_client': ('human', 'phone_required'),
     'session_login_required': ('human', 'session_login_required'),
     'email_otp_requires_mail_client': ('human', 'email_code_required'),
@@ -112,7 +118,7 @@ def describe_failure(result=None, *, attempt=None, exception=None):
         stage = {'log-in': 'login', 'mfa-challenge': 'mfa_factor', 'email-verification': 'email_verify', 'workspace': 'workspace', 'organization': 'organization', 'consent': 'consent', 'edge-challenge': 'authorize', 'add-phone': 'phone'}.get(page, 'unknown') if isinstance(page, str) else 'unknown'
     if reason in {'fallback_identity', 'state', 'invalid_state'}:
         stage = 'identity' if reason == 'fallback_identity' else 'callback'
-    if reason in {'phone_required', 'add_phone_requires_sms_client'}:
+    if reason in {'phone_required', 'add_phone_requires_sms_client', 'phone_challenge_invalid'}:
         stage = 'phone'
     if reason == 'session_login_required':
         stage = 'login'
