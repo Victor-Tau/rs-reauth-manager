@@ -36,7 +36,14 @@ function pageOf(items, requested, size) {
   return { items: items.slice((requested - 1) * size, requested * size), page: { page: requested, totalPages: Math.ceil(items.length / size) } }
 }
 function credential(a) {
-  return { account_id: a.id, provider_id: 'openai', credential_revision: revisions.get(a.id), facts: { name: a.name, authentication_kind: 'oauth', material: { schema_version: 1, installation_id: '3d07c9c6-3b57-4a12-a51d-1e21df254477', transport: 'http', principal: { oauth_subject: 'original-subject', poid: null }, access_token: 'old-access', refresh_token: 'old-secret-rt', id_token: 'old-id', oauth_client_id: 'fixture', oauth_scope: 'openid', cookies: [{ name: 'fixture', value: 'fixture-cookie' }] }, email: a.email, upstream_user_id: a.userId, upstream_account_id: a.accountId, plan_type: a.planType, has_refresh_token: true, access_token_expires_at_ms: null, next_refresh_at_ms: null } }
+  const material = {
+    schema_version: 2, installation_id: '3d07c9c6-3b57-4a12-a51d-1e21df254477', transport: 'http',
+    principal: { oauth_subject: 'original-subject', poid: null },
+    access_token: 'old-access', refresh_token: 'old-secret-rt', id_token: 'old-id',
+    client_id: 'fixture', scopes: ['openid'],
+    cookies: [{ name: 'fixture', value: 'fixture-cookie', domain: 'chatgpt.com', path: '/', host_only: true, secure: true, expires_at: null }]
+  }
+  return { account_id: a.id, provider_id: 'openai', credential_revision: revisions.get(a.id), facts: { name: a.name, authentication_kind: 'oauth', material, email: a.email, upstream_user_id: a.userId, upstream_account_id: a.accountId, plan_type: a.planType, has_refresh_token: true, access_token_expires_at_ms: null, next_refresh_at_ms: null } }
 }
 let child, buffer, pending, ready, scheduler, sequence = 99, errors = '', failComplete = false
 function send(input, payload = Buffer.alloc(0)) {
@@ -71,7 +78,7 @@ async function callback(meta, payload) {
     assert.ok(payload.length); assert.deepEqual(meta.params, {}); assert.equal(data.action, 'replace')
     const a = accounts.find(a => a.id === data.account_id), old = credentials.get(a.id)
     assert.equal(a.enabled, a.id.startsWith('same_') && a.id !== 'same_disabled'); assert.equal(a.capacity.usedSlots, 0); assert.equal(data.credential_revision, revisions.get(a.id))
-    for (const key of ['installation_id', 'transport', 'cookies', 'oauth_client_id', 'oauth_scope']) assert.deepEqual(data.facts.material[key], old.facts.material[key])
+    for (const key of ['schema_version', 'installation_id', 'transport', 'cookies', 'client_id', 'scopes', 'oauth_client_id', 'oauth_scope']) assert.deepEqual(data.facts.material[key], old.facts.material[key])
     assert.equal(data.facts.email, old.facts.email); assert.equal(data.facts.upstream_user_id, old.facts.upstream_user_id)
     assert.ok(data.facts.name.trim() && Buffer.byteLength(data.facts.name) <= 200 && !/\p{Cc}/u.test(data.facts.name))
     if (old.facts.name.trim()) assert.equal(data.facts.name, old.facts.name)
@@ -324,12 +331,42 @@ try {
     await submit([id]); await tick(); await finish(id)
     assert.equal(disables.length, beforeDisable); assert.equal(completes.length, beforeComplete)
     if (id === 'same_good' || id === 'same_legacy') {
-      assert.equal(job(id).status, 'success'); assert.equal(saves.length, beforeSave + 1); assert.equal(a.enabled, true); assert.equal(a.accountId, original.accountId)
+      assert.equal(job(id).status, 'success', job(id).message); assert.equal(saves.length, beforeSave + 1); assert.equal(a.enabled, true); assert.equal(a.accountId, original.accountId)
       assert.deepEqual(credentials.get(id).facts.material.principal, { oauth_subject: 'original-subject', poid: id === 'same_good' ? 'original-poid' : null })
       for (const key of ['id', 'email', 'userId', 'name', 'groups', 'notes', 'outboundProxyEndpoint', 'weight', 'concurrencyLimit', 'modelAccess']) assert.deepEqual(a[key], original[key])
     } else { assert.equal(job(id).status, 'review'); assert.equal(saves.length, beforeSave); assert.deepEqual(a, original) }
   }
   check('Verified original-workspace tokens write without disabling; subject must match the principal or previously saved ID token')
+  assert.match(job('same_missing_subject').message, /无法.*确认 OAuth 主体/)
+  assert.match(job('same_wrong_subject').message, /OAuth 主体与原账号不一致/)
+  {
+    const a = fallbackAccount('same_schema_v1'), previous = credential(a)
+    const material = previous.facts.material
+    material.schema_version = 1
+    material.oauth_client_id = material.client_id
+    material.oauth_scope = material.scopes.join(' ')
+    delete material.client_id
+    delete material.scopes
+    credentials.set(a.id, previous)
+    await submit([a.id])
+    assert.equal((await finish(a.id)).status, 'success')
+    assert.equal(credentials.get(a.id).facts.material.schema_version, 1)
+    assert.equal(credentials.get('same_good').facts.material.schema_version, 2)
+  }
+  check('CPR 3.66 and legacy OAuth credentials retain their original schema and registration fields')
+  for (const [id, version] of [['fb_future_schema', 3], ['same_missing_schema', undefined], ['same_invalid_schema', '2']]) {
+    const a = fallbackAccount(id), original = structuredClone(a), previous = credential(a)
+    previous.facts.material.schema_version = version
+    credentials.set(id, previous)
+    const calls = [saves.length, disables.length, completes.length]
+    await submit([id])
+    const done = await finish(id)
+    assert.equal(done.status, 'review')
+    assert.match(done.message, /凭据格式版本.*未提交凭据/)
+    assert.deepEqual([saves.length, disables.length, completes.length], calls)
+    assert.deepEqual(a, original)
+  }
+  check('Unknown or malformed credential schemas stop before disabling or saving the account')
   const longEmail = `same_long_email@${'a'.repeat(61)}.${'b'.repeat(61)}.${'c'.repeat(61)}.example.com`
   for (const [id, initialName, email, expectedName] of [
     ['same_unnamed', '', 'same_unnamed@example.com', 'same_unnamed@example.com'],

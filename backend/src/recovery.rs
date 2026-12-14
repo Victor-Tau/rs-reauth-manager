@@ -14,7 +14,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 const AUTH: &str = "https://api.openai.com/auth";
-const IDENTITY_ERROR: &str = "工作区授权身份校验失败，未更改账号或提交凭据";
+const IDENTITY_ERROR: &str = "本次授权的令牌或工作区信息校验失败，未更改账号或提交凭据";
 
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, PluginFault> {
     value[key]
@@ -170,6 +170,23 @@ pub async fn commit(
     )
     .await?;
     let mut facts = credential.facts;
+    // CPR 3.66 的 OAuth 凭据使用 v2。沿用宿主原格式及注册信息，不转换版本。
+    if !matches!(
+        facts.material.get("schema_version").and_then(Value::as_u64),
+        Some(1 | 2)
+    ) {
+        return Err(fault(
+            "宿主凭据格式版本缺失或不受支持，请核对 CPR 和插件版本，未提交凭据",
+        ));
+    }
+    if facts
+        .material
+        .get("installation_id")
+        .and_then(Value::as_str)
+        .is_none_or(str::is_empty)
+    {
+        return Err(fault("原账号凭据缺少安装标识，未提交凭据"));
+    }
     let same_workspace = output["event"] == "original_workspace";
     let principal_subject = facts
         .material
@@ -191,7 +208,7 @@ pub async fn commit(
             .and_then(|claims| text(claims, "sub").ok())
     });
     if same_workspace && original_subject.is_none_or(str::is_empty) {
-        return Err(fault(IDENTITY_ERROR));
+        return Err(fault("无法从原账号凭据确认 OAuth 主体，未提交凭据"));
     }
     if credential.account_id != id
         || credential.provider_id != "openai"
@@ -202,15 +219,11 @@ pub async fn commit(
         || facts.upstream_user_id.as_deref() != original["userId"].as_str()
         || facts.upstream_account_id.as_deref() != original["accountId"].as_str()
         || facts.plan_type.as_deref() != original["planType"].as_str()
-        || facts.material.get("schema_version") != Some(&json!(1))
-        || facts
-            .material
-            .get("installation_id")
-            .and_then(Value::as_str)
-            .is_none()
-        || original_subject.is_some_and(|sub| identity["sub"] != sub)
     {
-        return Err(fault(IDENTITY_ERROR));
+        return Err(fault("宿主凭据与原账号信息或凭据版本不一致，未提交凭据"));
+    }
+    if original_subject.is_some_and(|sub| identity["sub"] != sub) {
+        return Err(fault("本次授权的 OAuth 主体与原账号不一致，未提交凭据"));
     }
     let update_principal = !same_workspace || principal_subject.is_none();
     for key in ["access_token", "refresh_token", "id_token"] {
