@@ -38,7 +38,10 @@ if data.get("mode") == "logout":
     else:
         print(json.dumps({"event": "logout_complete"}), flush=True)
     sys.exit(0)
-assert data["proxy"] == ("" if data["email"].startswith(("direct_", "import-direct")) else "http://fixture:pass@127.0.0.1:21001")
+if data["email"] == "proxy_no_auth@example.com":
+    assert data["proxy"] == "http://127.0.0.1:21001"
+else:
+    assert data["proxy"] == ("" if data["email"].startswith(("direct_", "import-direct")) else "http://fixture:pass@127.0.0.1:21001")
 assert "----" in data["notes"]
 assert data["email"] in data["notes"]
 assert data["authorizationUrl"].startswith("https://chatgpt.com/codex/desktop-auth?")

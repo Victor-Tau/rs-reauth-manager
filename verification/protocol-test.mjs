@@ -125,7 +125,8 @@ async function callback(meta, payload) {
     else if (url.pathname === '/api/admin/proxies/accounts') {
       assert.equal(meta.params.method, 'GET'); assert.equal(url.searchParams.get('pageSize'), '200')
       const members = accounts.filter(a => (accountProxies.get(a.id) ?? 'proxy_default') === url.searchParams.get('proxyId') && (a.email.includes(url.searchParams.get('search') || '') || a.name.includes(url.searchParams.get('search') || '')))
-      dataReply = pageOf(members, Number(url.searchParams.get('page')), memberPageSize)
+      dataReply = pageOf(members.map(({ id, provider, authenticationKind, name, email }) =>
+        ({ id, provider, authenticationKind, name, email })), Number(url.searchParams.get('page')), memberPageSize)
     }
     else if (url.pathname === '/api/admin/account-groups/options') dataReply = pageOf(groups, Number(url.searchParams.get('page')), 200)
     else if (url.pathname === '/api/admin/accounts') { assert.equal(meta.params.method, 'GET'); dataReply = { items: accounts } }
@@ -133,8 +134,18 @@ async function callback(meta, payload) {
     else if (url.pathname === '/api/admin/accounts/export') {
       assert.equal(meta.params.method, 'GET'); assert.equal(url.searchParams.get('confirm'), 'export_sensitive_accounts')
       const id = url.searchParams.get('accountIds'); assert.ok(!id.includes(','))
-      assert.ok(accounts.find(a => a.id === id).outboundProxyEndpoint, 'Direct accounts must not export proxy credentials')
-      dataReply = { documents: [{ provider: 'openai', document: { accounts: [{ id, outboundProxyUrl: 'http://fixture:pass@127.0.0.1:21001', refreshToken: 'old-secret-rt' }] } }] }
+      const a = accounts.find(a => a.id === id)
+      assert.ok(a.outboundProxyEndpoint, 'Direct accounts must not export proxy credentials')
+      assert.notEqual(id, 'proxy_no_auth', 'Unauthenticated proxies must not require account export')
+      // CPR 3.66 FileAccount has no local id. accountId identifies the upstream workspace.
+      const exported = {
+        authenticationKind: a.authenticationKind, label: a.name, email: a.email,
+        accountId: a.accountId ?? null, userId: a.userId ?? null, planType: a.planType,
+        outboundProxyUrl: 'http://fixture:pass@127.0.0.1:21001', credentials: { refreshToken: 'old-secret-rt' }
+      }
+      if (id === 'proxy_wrong_workspace') exported.accountId = 'another-workspace'
+      if (id === 'proxy_wrong_endpoint') exported.outboundProxyUrl = 'http://fixture:pass@127.0.0.1:21002'
+      dataReply = { version: 1, documents: [{ provider: a.provider, accounts: [exported] }] }
     }
     else if (url.pathname === '/api/admin/accounts/oauth/start') {
       assert.equal(meta.params.method, 'POST'); starts.push(structuredClone(data)); status = 201
@@ -237,7 +248,7 @@ try {
   assert.equal((await submit(['good', 'good'])).status, 400); assert.equal((await submit(['../escape'])).status, 400); assert.equal((await submit([])).status, 400); check('Reject duplicate, malformed and empty selections')
   const requestId = randomUUID(); await submit(['good'], requestId); await submit(['good'], requestId); assert.equal(records.get('queue').value.jobs.length, 1); assert.equal(starts.length, 0); check('Submission is idempotent and GET/submission never starts a login')
   assert.equal((await submit(['good'])).status, 400); check('Concurrent submissions cannot duplicate an account')
-  const before = structuredClone(accounts.find(a => a.id === 'good')); await tick(); assert.equal(starts.length, 1); assert.equal(completes.length, 0); const done = await finish('good'); assert.equal(done.status, 'success'); const after = accounts.find(a => a.id === 'good'); for (const k of ['enabled', 'groups', 'notes', 'weight', 'concurrencyLimit', 'outboundProxyEndpoint', 'name', 'accountId', 'quotaLimits']) assert.deepEqual(after[k], before[k]); check('Real SDK process completes native OAuth start/complete and verifies unchanged configuration')
+  const before = structuredClone(accounts.find(a => a.id === 'good')); await tick(); assert.equal(starts.length, 1, job('good').message); assert.equal(completes.length, 0); const done = await finish('good'); assert.equal(done.status, 'success'); const after = accounts.find(a => a.id === 'good'); for (const k of ['enabled', 'groups', 'notes', 'weight', 'concurrencyLimit', 'outboundProxyEndpoint', 'name', 'accountId', 'quotaLimits']) assert.deepEqual(after[k], before[k]); check('Real SDK process completes native OAuth start/complete and verifies unchanged configuration')
   await submit(['disabled']); assert.equal((await finish('disabled')).status, 'success'); assert.equal(accounts.find(a => a.id === 'disabled').enabled, false); check('Disabled account remains disabled after reauthorization')
   const freeBefore = structuredClone(free); const freeStarts = starts.length, freeCompletes = completes.length; await submit(['free']); assert.equal((await finish('free')).status, 'success'); assert.equal(starts.length, freeStarts + 1); assert.equal(completes.length, freeCompletes + 1); for (const k of ['id', 'enabled', 'groups', 'notes', 'outboundProxyEndpoint', 'name', 'accountId', 'planType']) assert.deepEqual(free[k], freeBefore[k]); check('Free account completes original-account authorization while preserving proxy and configuration')
   for (const id of ['bad_notes', 'active', 'api_key', 'other_provider']) { const old = starts.length; await submit([id]); assert.equal((await finish(id)).status, 'failed'); assert.equal(starts.length, old) } check('Invalid notes, active requests and unsupported credentials stop before login')
@@ -258,6 +269,21 @@ try {
     const old = starts.length; await submit([a.id]); assert.equal((await finish(a.id)).status, 'failed'); assert.equal(starts.length, old)
   }
   check('Missing or malformed proxy state is not treated as permission to connect directly')
+  for (const id of ['proxy_wrong_workspace', 'proxy_wrong_endpoint']) {
+    proxyAccount(id)
+    const before = starts.length
+    await submit([id])
+    assert.equal((await finish(id)).status, 'failed')
+    assert.match(job(id).message, /不匹配|不一致/)
+    assert.equal(starts.length, before)
+  }
+  check('Mismatched CPR export identity or endpoint blocks login before OAuth')
+  const noAuth = proxyAccount('proxy_no_auth')
+  proxies[0].hasAuthentication = false
+  await submit([noAuth.id])
+  assert.equal((await finish(noAuth.id)).status, 'success')
+  proxies[0].hasAuthentication = true
+  check('An unauthenticated proxy uses its bound endpoint without exporting sensitive accounts')
   const directChanged = proxyAccount('direct_changed'); directChanged.outboundProxyEndpoint = null
   await submit([directChanged.id]); await tick(); directChanged.outboundProxyEndpoint = proxies[0].endpoint
   const beforeDirectChange = completes.length; assert.equal((await finish(directChanged.id)).status, 'review'); assert.equal(completes.length, beforeDirectChange)

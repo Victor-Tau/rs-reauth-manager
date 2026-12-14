@@ -178,13 +178,15 @@ pub(crate) async fn resolve_login_proxy(
         .iter()
         .find(|p| p["id"] == proxy_id && p["enabled"] == true)
         .ok_or_else(|| fault("所选代理不存在或已禁用"))?;
-    let mut address = p["endpoint"]
+    let endpoint = p["endpoint"]
         .as_str()
-        .ok_or_else(|| fault("代理地址无效"))?
-        .to_owned();
-    if !login_url.is_empty() {
-        address = login_url.to_owned()
-    } else if p["hasAuthentication"] == true {
+        .ok_or_else(|| fault("代理地址无效"))?;
+    let require_auth = p["hasAuthentication"]
+        .as_bool()
+        .ok_or_else(|| fault("无法确认所选代理认证状态"))?;
+    let address = if !login_url.is_empty() {
+        login_url.to_owned()
+    } else if require_auth {
         if p["accountCount"] == 0 {
             return Err(fault("请补填所选代理的用户名和密码，或粘贴完整认证地址"));
         }
@@ -198,51 +200,15 @@ pub(crate) async fn resolve_login_proxy(
             None,
         )
         .await?;
-        let id = data["items"]
+        let account = data["items"]
             .as_array()
             .and_then(|v| v.first())
-            .and_then(|v| v["id"].as_str())
             .ok_or_else(|| fault("请补填所选代理的用户名和密码，或粘贴完整认证地址"))?;
-        let export = admin(
-            host,
-            "GET",
-            &query(
-                "/api/admin/accounts/export",
-                &[("accountIds", id), ("confirm", "export_sensitive_accounts")],
-            ),
-            None,
-        )
-        .await?;
-        address = export["documents"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .flat_map(|doc| doc["document"]["accounts"].as_array().into_iter().flatten())
-            .find(|a| a["id"] == id)
-            .and_then(|a| a["outboundProxyUrl"].as_str())
-            .ok_or_else(|| fault("代理认证无法读取，请补填代理用户名和密码"))?
-            .to_owned();
-    }
-    let mut parsed = url::Url::parse(&address).map_err(|_| fault("登录代理地址无效"))?;
-    if !["http", "https", "socks5", "socks5h"].contains(&parsed.scheme())
-        || parsed.host_str().is_none()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
-    {
-        return Err(fault("登录代理协议无效"));
-    }
-    if p["hasAuthentication"] == true && parsed.username().is_empty() && parsed.password().is_none() {
-        return Err(fault("所选代理需要认证，请补填代理用户名和密码"));
-    }
-    parsed.set_username("").map_err(|_| fault("登录代理无效"))?;
-    parsed
-        .set_password(None)
-        .map_err(|_| fault("登录代理无效"))?;
-    let endpoint = url::Url::parse(p["endpoint"].as_str().unwrap_or_default())
-        .map_err(|_| fault("代理地址无效"))?;
-    if parsed != endpoint {
-        return Err(fault("登录代理与所选 CPR 代理地址不一致"));
-    }
+        crate::proxies::export_url(host, account).await?
+    } else {
+        endpoint.to_owned()
+    };
+    crate::proxies::validate_url(&address, endpoint, require_auth)?;
     Ok((
         address,
         json!({"id":p["id"],"revision":p["revision"],"endpoint":p["endpoint"]}),

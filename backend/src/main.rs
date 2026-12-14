@@ -380,43 +380,19 @@ async fn detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
     Ok(a)
 }
 async fn proxy(host: &HostClient, a: &Value) -> Result<String, PluginFault> {
-    // 保留原账号直连设置；绑定代理的账号仍只使用其完整代理，不降级直连
-    if proxies::endpoint(a)?.is_none() {
+    let Some(endpoint) = proxies::endpoint(a)? else {
         return Ok(String::new());
-    }
-    // 只在内存中读取单账号完整代理，不保存导出材料
-    let id = a["id"].as_str().ok_or_else(|| fault("账号 ID 无效"))?;
-    let data = admin(
-        host,
-        "GET",
-        &query(
-            "/api/admin/accounts/export",
-            &[("accountIds", id), ("confirm", "export_sensitive_accounts")],
-        ),
-        None,
-    )
-    .await?;
-    let docs = data["documents"]
-        .as_array()
-        .ok_or_else(|| fault("账号代理读取失败"))?;
-    if docs.len() != 1 || docs[0]["provider"] != "openai" {
-        return Err(fault("账号代理读取失败"));
-    }
-    let accounts = docs[0]["document"]["accounts"]
-        .as_array()
-        .ok_or_else(|| fault("账号代理读取失败"))?;
-    if accounts.len() != 1 || accounts[0]["id"] != id {
-        return Err(fault("账号代理匹配失败"));
-    }
-    let text = accounts[0]["outboundProxyUrl"]
-        .as_str()
-        .ok_or_else(|| fault("原账号代理信息不可用"))?;
-    let url = url::Url::parse(text).map_err(|_| fault("原账号代理格式无效"))?;
-    if !matches!(url.scheme(), "http" | "https" | "socks5" | "socks5h") || url.host_str().is_none()
-    {
-        return Err(fault("原账号代理协议不受支持"));
-    }
-    Ok(text.into())
+    };
+    let require_auth = a["_proxyBinding"]["hasAuthentication"]
+        .as_bool()
+        .ok_or_else(|| fault("无法确认原账号代理认证状态"))?;
+    let address = if require_auth {
+        proxies::export_url(host, a).await?
+    } else {
+        endpoint.to_owned()
+    };
+    proxies::validate_url(&address, endpoint, require_auth)?;
+    Ok(address)
 }
 async fn rows(host: &HostClient) -> Result<Value, PluginFault> {
     let mut rows = vec![];
