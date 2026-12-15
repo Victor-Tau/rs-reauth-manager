@@ -5,6 +5,12 @@ import { createTheme, createThemeVars } from '../frontend/node_modules/@codex-pr
 import { mkdir, readFile } from 'node:fs/promises'
 import { resolve, extname } from 'node:path'
 const root = fileURLToPath(new URL('..', import.meta.url))
+const pastedSecret = 'GEZDGNBVGY3TQOJQ'
+const paste = (scope, label, value) => scope.getByLabel(label, { exact: true }).evaluate((element, text) => {
+  const clipboardData = new DataTransfer()
+  clipboardData.setData('text/plain', text)
+  element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+}, value)
 // Production assets under an HTTP sandbox iframe, with an in-memory mock host only
 await mkdir(resolve(root, '.cache/reauth-ui'), { recursive: true })
 const browser = await chromium.launch({ headless: true, ...(process.env.RS_REAUTH_CHROMIUM ? { executablePath: process.env.RS_REAUTH_CHROMIUM } : {}), args: ['--no-sandbox'] })
@@ -151,9 +157,14 @@ try {
     const logoutBody = await child.evaluate(() => JSON.parse(window.__calls.find(c => c.path === 'api/logout').body))
     assert.deepEqual(logoutBody.accountIds, ['fixture']); assert.equal(logoutBody.confirmation, 'logout_all_and_disable')
     assert.deepEqual(Object.keys(logoutBody).sort(), ['accountIds', 'confirmation', 'requestId'])
-    const logoutBounds = await logoutButton.boundingBox()
-    const reauthBounds = await scope.getByRole('button', { name: '重新授权 fixture@example.com', exact: true }).boundingBox()
-    assert.ok(Math.abs(logoutBounds.y + logoutBounds.height / 2 - reauthBounds.y - reauthBounds.height / 2) < 2, 'Account actions must share a row')
+    const actionCell = logoutButton.locator('xpath=ancestor::td')
+    const actions = actionCell.getByRole('button')
+    assert.equal(await actions.count(), 3)
+    const [cellBounds, ...actionBounds] = await Promise.all([actionCell.boundingBox(), ...(await actions.all()).map(action => action.boundingBox())])
+    for (const action of actionBounds) {
+      assert.ok(Math.abs(action.y + action.height / 2 - actionBounds[0].y - actionBounds[0].height / 2) < 2, 'Account actions must share a row')
+      assert.ok(action.x >= cellBounds.x - 1 && action.x + action.width <= cellBounds.x + cellBounds.width + 1, 'Account actions must fit within the cell')
+    }
     await scope.getByRole('button', { name: '查看日志', exact: true }).first().click()
     const logDialog = scope.getByRole('dialog', { name: '任务详细日志', exact: true })
     const logText = logDialog.getByLabel('任务详细日志', { exact: true })
@@ -194,7 +205,7 @@ try {
     await scope.getByLabel('换绑原邮箱', { exact: true }).fill('abc+tag@icloud.com')
     await scope.getByText('已保存：bb.com', { exact: true }).waitFor()
     assert.equal(await scope.getByLabel('换绑新邮箱', { exact: true }).inputValue(), 'abc+tag@bb.com')
-    await paste('粘贴换绑登录资料', `old@example.com---- private password ----${pastedSecret}`)
+    await paste(scope, '粘贴换绑登录资料', `old@example.com---- private password ----${pastedSecret}`)
     assert.equal(await scope.getByLabel('换绑原邮箱', { exact: true }).inputValue(), 'old@example.com')
     assert.equal(await scope.getByLabel('换绑账号密码', { exact: true }).inputValue(), ' private password ')
     assert.equal(await scope.getByLabel('换绑新邮箱', { exact: true }).inputValue(), 'old@bb.com')
@@ -291,17 +302,13 @@ async function verifyImport(page, scope, child, width, errors) {
   assert.equal(await scope.getByLabel('导入手机验证').count(), 0)
   assert.equal(await scope.getByLabel('导入工作区 ID', { exact: true }).getAttribute('placeholder'), '留空默认使用返回列表中的首个工作区')
   assert.ok((await scope.getByLabel('导入账号模型列表').inputValue()).split('\n').includes('gpt-6.3-astra'))
-  const pastedEmail = 'fixture+import@icloud.com', pastedPassword = 'fixture&password@@ value ', pastedSecret = 'GEZDGNBVGY3TQOJQ'
+  const pastedEmail = 'fixture+import@icloud.com', pastedPassword = 'fixture&password@@ value '
   assert.equal(await scope.getByRole('spinbutton', { name: '导入账号权重', exact: true }).inputValue(), '5')
   assert.equal(await scope.getByRole('switch', { name: '导入完成后启用调度', exact: true }).isChecked(), true)
   assert.equal(await scope.getByRole('checkbox', { name: '将登录资料保存到 CPR 账号备注，供后续自动重新授权使用', exact: true }).isChecked(), true)
-  const paste = async (label, value) => scope.getByLabel(label, { exact: true }).evaluate((element, text) => {
-    const clipboardData = new DataTransfer(); clipboardData.setData('text/plain', text)
-    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
-  }, value)
   for (const label of ['粘贴登录资料', '导入账号邮箱']) {
     for (const [prefix, suffix] of [['', ''], ['', ' '], [' \r\n', '\r\n\t\u00a0']]) {
-      await paste(label, `${prefix}${pastedEmail}----${pastedPassword}----${pastedSecret}${suffix}`)
+      await paste(scope, label, `${prefix}${pastedEmail}----${pastedPassword}----${pastedSecret}${suffix}`)
       assert.equal(await scope.getByLabel('导入账号邮箱', { exact: true }).inputValue(), pastedEmail)
       assert.equal(await scope.getByLabel('导入账号密码', { exact: true }).inputValue(), pastedPassword)
       assert.equal(await scope.getByLabel('导入账号 2FA 密钥', { exact: true }).inputValue(), pastedSecret)
@@ -309,11 +316,11 @@ async function verifyImport(page, scope, child, width, errors) {
     }
   }
   for (const invalid of [`${pastedEmail}----bad----not-base32!`, `${pastedEmail}----bad\npassword----${pastedSecret}`, `${pastedEmail}----bad----${pastedSecret}\r\nother@example.com----bad----${pastedSecret}`]) {
-    await paste('粘贴登录资料', invalid)
+    await paste(scope, '粘贴登录资料', invalid)
     await scope.getByRole('alert').filter({ hasText: '粘贴格式无效' }).waitFor()
     assert.equal(await scope.getByLabel('导入账号密码', { exact: true }).inputValue(), pastedPassword)
   }
-  await paste('粘贴登录资料', `${pastedEmail}----${pastedPassword}----${pastedSecret}`)
+  await paste(scope, '粘贴登录资料', `${pastedEmail}----${pastedPassword}----${pastedSecret}`)
   assert.equal(await email.getAttribute('aria-invalid'), null)
   const originalModels = await modelList.inputValue()
   await modelSummary.click()

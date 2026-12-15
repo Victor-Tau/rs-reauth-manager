@@ -53,7 +53,7 @@ async function submitReauthEmailCode() {
   }
 }
 const statusOptions = [{ value: 'all', label: '全部状态' }, { value: 'error', label: '账号异常' }, { value: 'ready', label: '可重新授权' }, { value: 'active', label: '处理中' }, { value: 'failed', label: '本次未完成' }, { value: 'success', label: '本次成功' }, { value: 'invalid', label: '备注待检查' }, { value: 'disabled', label: '已停用' }]
-const baseColumns: TableColumn<Account>[] = [{ key: 'select', label: '', width: 48 }, { key: 'identity', label: '账号', kind: 'identity', minWidth: 300 }, { key: 'status', label: '账号状态', width: 120 }, { key: 'credentials', label: '授权条件', minWidth: 210 }, { key: 'result', label: '最近操作', minWidth: 230 }, { key: 'actions', label: '操作', kind: 'actions', width: 304 }]
+const baseColumns: TableColumn<Account>[] = [{ key: 'select', label: '', width: 48 }, { key: 'identity', label: '账号', kind: 'identity', minWidth: 300 }, { key: 'status', label: '账号状态', width: 120 }, { key: 'credentials', label: '授权条件', minWidth: 210 }, { key: 'result', label: '最近操作', minWidth: 230 }, { key: 'actions', label: '操作', kind: 'actions', width: 352 }]
 const compactColumns = baseColumns.filter(column => ['select', 'identity', 'actions'].includes(column.key))
 const failedStates = ['failed', 'review', 'interrupted']
 const tiles = computed(() => [
@@ -67,7 +67,7 @@ let media: MediaQueryList | undefined
 function updateCompact() { compact.value = !!media?.matches }
 onMounted(() => { media = window.matchMedia('(max-width: 700px)'); updateCompact(); media.addEventListener('change', updateCompact) })
 onUnmounted(() => media?.removeEventListener('change', updateCompact))
-const columns = computed(() => compact.value ? compactColumns.map(column => column.key === 'actions' ? { ...column, width: 112 } : column.key === 'identity' ? { ...column, minWidth: 160 } : column) : baseColumns)
+const columns = computed(() => compact.value ? compactColumns.map(column => column.key === 'actions' ? { ...column, width: 128 } : column.key === 'identity' ? { ...column, minWidth: 160 } : column) : baseColumns)
 const proxyText = (a: Account) => a.proxy || '直连（不使用代理）'
 const resultTone = (a: Account) => jobTone(resultOf(a))
 </script>

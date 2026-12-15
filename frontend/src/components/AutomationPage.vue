@@ -58,7 +58,7 @@ onMounted(load)
       <fieldset :disabled="saving || !ready" class="settings-fields">
         <ZCard as="div" class="settings-card" title="重新授权邮箱验证码">
           <label class="field-label">要求邮箱验证码时<ZSelect v-model="emailCodePolicy" :options="[{ value: 'wait', label: '等待手动输入验证码' }, { value: 'stop', label: '直接停止任务' }]" aria-label="重新授权邮箱验证码处理方式" /></label>
-          <p class="muted">适用于手动和自动重新授权，保存后对新启动的任务生效。等待模式下，在账号重新授权页输入验证码，仍受单号 420 秒超时限制；停止模式下结束当前任务并继续队列。</p>
+          <p class="muted">适用于手动和自动重新授权，保存后对新启动的任务生效，等待模式下，在账号重新授权页输入验证码，仍受单号 420 秒超时限制，停止模式下结束当前任务并继续队列</p>
         </ZCard>
         <ZCard as="div" class="settings-card" title="基本设置" description="自动授权默认关闭，更新插件不会自动登录">
           <div class="settings-fields">
@@ -68,8 +68,8 @@ onMounted(load)
               <label class="field-label">同一账号冷却时间（分钟）<ZInput v-model="cooldown" type="number" min="1" max="10080" aria-label="同一账号冷却时间（分钟）" /><small>1–10080 分钟，默认 1440 分钟</small></label>
               <label class="field-label">网络重试次数<ZInput v-model="retries" type="number" min="0" max="3" aria-label="网络重试次数" /><small>0–3 次，0 表示不重试</small></label>
             </div>
-            <p class="muted">网络重试仅适用于登录前的临时网络故障。冷却结束后，下一次扫描仍匹配才会重试。次数用完或认证失败后，请核对并手动授权。</p>
-            <p class="muted">自动授权写回前若仅凭据版本前进，插件会丢弃本次结果。冷却后账号仍异常且匹配规则时，最多重新登录一次。此次数独立于网络重试。再次冲突时，请核对后手动授权。</p>
+            <p class="muted">网络重试仅适用于登录前的临时网络故障，冷却结束后，下一次扫描仍匹配才会重试，次数用完或认证失败后，请核对并手动授权</p>
+            <p class="muted">自动授权写回前若仅凭据版本前进，插件会丢弃本次结果，冷却后账号仍异常且匹配规则时，最多重新登录一次，此次数独立于网络重试，再次冲突时，请核对后手动授权</p>
             <ZCheckbox v-model="config.enabledOnly" label="仅处理已启用调度的账号" />
           </div>
         </ZCard>
