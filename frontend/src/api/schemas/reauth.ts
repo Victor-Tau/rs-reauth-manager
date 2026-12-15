@@ -25,6 +25,8 @@ function account(value: unknown): value is Account {
 function job(value: unknown): value is Job {
   return isRecord(value) && typeof value.requestId === 'string' && typeof value.accountId === 'string'
     && typeof value.message === 'string' && typeof value.step === 'string'
+    && (value.smsError === undefined || typeof value.smsError === 'string' && value.smsError.length <= 800)
+    && (value.phoneAttempt === undefined || typeof value.phoneAttempt === 'number' && Number.isSafeInteger(value.phoneAttempt) && value.phoneAttempt >= 0)
     && (value.label === undefined || typeof value.label === 'string' && value.label.length <= 254)
     && typeof value.status === 'string' && ['queued', 'running', 'success', 'failed', 'review', 'interrupted', 'cancelled'].includes(value.status)
     && nullableTime(value.startedAt) && nullableTime(value.finishedAt)

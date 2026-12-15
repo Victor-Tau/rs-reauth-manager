@@ -175,6 +175,7 @@ impl Default for Queue {
 struct Manager {
     runtime: worker::Runtime,
     worker: Option<worker::Worker>,
+    last_sms_failure: Option<(String, String)>,
     recovered: bool,
     imports: std::collections::BTreeMap<String, importing::Import>,
     email_change: Option<email_change::Pending>,
@@ -209,6 +210,8 @@ struct ImportPhone {
     request_id: String,
     action: PhoneAction,
     value: String,
+    #[serde(default)]
+    attempt: u32,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -443,6 +446,48 @@ fn protocol_error(code: &str) -> &'static str {
     }
 }
 impl Manager {
+    // 发码错误仅附加到管理页面响应，不写入持久化队列或日志
+    fn attach_sms_feedback(&self, jobs: &mut Value) -> Result<(), PluginFault> {
+        let jobs = jobs
+            .as_array_mut()
+            .ok_or_else(|| fault("任务列表格式无效"))?;
+        for job in jobs.iter_mut().filter(|job| job["kind"] == "import") {
+            if job["status"] == "running"
+                && let Some(current) = self
+                    .worker
+                    .as_ref()
+                    .filter(|w| job["requestId"] == w.request_id)
+            {
+                let output = current
+                    .output
+                    .lock()
+                    .map_err(|_| fault("协议进度读取失败"))?;
+                if matches!(
+                    output.step.as_str(),
+                    "import_phone"
+                        | "import_sms_sending"
+                        | "import_sms_code"
+                        | "import_sms_verifying"
+                ) {
+                    job["step"] = json!(output.step);
+                    if let Some(error) = &output.sms_error {
+                        job["smsError"] = json!(error);
+                        job["phoneAttempt"] = json!(output.phone_attempt);
+                    }
+                }
+            } else if job["status"] == "failed"
+                && let Some((id, error)) = &self.last_sms_failure
+                && job["requestId"] == *id
+            {
+                job["message"] = json!(format!(
+                    "{} · OpenAI · {error}",
+                    job["message"].as_str().unwrap_or_default()
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn login_worker(
         &mut self,
         queue: &Queue,
@@ -536,6 +581,12 @@ impl Manager {
                 if job.kind == "logout" {
                     logout::finish(host, job, &current, &output).await;
                 } else if job.kind == "import" {
+                    if output["event"] == "error"
+                        && output["diagnostic"]["stage"] == "phone_send"
+                        && let Some(error) = worker::sms_feedback(&output)
+                    {
+                        self.last_sms_failure = Some((job.request_id.clone(), error));
+                    }
                     importing::finish(host, job, &current, &output).await;
                 } else if job.kind == "workspace" && output["event"] != "error" {
                     if output["event"] == "workspace_choices" {
@@ -816,9 +867,9 @@ async fn handle(
                     .filter(|(_, attempt)| attempt.blocked(&queue.automation))
                     .map(|(id, _)| id)
                     .collect();
-                Ok(
-                    json!({"jobs":queue.jobs,"blockedAccountIds":blocked,"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy}),
-                )
+                let mut response = json!({"jobs":queue.jobs,"blockedAccountIds":blocked,"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy});
+                manager.attach_sms_feedback(&mut response["jobs"])?;
+                Ok(response)
             }
             _ => Err(fault("路由不存在")),
         };
@@ -920,7 +971,7 @@ async fn handle(
             let request: ImportPhone = serde_json::from_slice(&call.payload)
                 .map_err(|_| fault("手机验证请求格式无效"))?;
             let input = match request.action {
-                PhoneAction::Send => worker::LoginInput::Phone(request.value),
+                PhoneAction::Send => worker::LoginInput::Phone(request.value, request.attempt),
                 PhoneAction::Verify => worker::LoginInput::SmsCode(request.value),
             };
             manager
@@ -1192,6 +1243,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manager = Arc::new(Mutex::new(Manager {
         runtime: worker::Runtime::new(),
         worker: None,
+        last_sms_failure: None,
         recovered: false,
         imports: Default::default(),
         email_change: None,

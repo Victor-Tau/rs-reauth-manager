@@ -17,6 +17,8 @@ use tokio::{
 #[derive(Default)]
 pub struct Output {
     proxy_request: Option<Value>,
+    pub phone_attempt: u32,
+    pub sms_error: Option<String>,
     pub step: String,
     pub result: Option<Value>,
     pub logs: Vec<crate::diagnostics::LogEntry>,
@@ -35,8 +37,22 @@ pub struct Worker {
 }
 pub enum LoginInput {
     EmailCode(String),
-    Phone(String),
+    Phone(String, u32),
     SmsCode(String),
+}
+
+pub fn sms_feedback(value: &Value) -> Option<String> {
+    let text = value["smsError"].as_str()?;
+    (text.starts_with("HTTP ")
+        && text.chars().count() <= 400
+        && !text.chars().any(char::is_control)
+        && !text.contains(['<', '>', '{', '}', '@'])
+        && !text.contains("://")
+        && !text
+            .as_bytes()
+            .windows(6)
+            .any(|w| w.iter().all(u8::is_ascii_digit)))
+    .then(|| text.to_owned())
 }
 
 impl Worker {
@@ -102,8 +118,12 @@ impl Worker {
 
     pub async fn submit_login_input(&mut self, value: LoginInput) -> Result<(), PluginFault> {
         let valid_code = |code: &str| code.len() == 6 && code.bytes().all(|c| c.is_ascii_digit());
+        let attempt = match &value {
+            LoginInput::Phone(_, attempt) => Some(*attempt),
+            _ => None,
+        };
         let (expected, next, message, payload) = match value {
-            LoginInput::Phone(phone) => {
+            LoginInput::Phone(phone, _) => {
                 if !phone.strip_prefix('+').is_some_and(|digits| {
                     (8..=15).contains(&digits.len())
                         && !digits.starts_with('0')
@@ -147,10 +167,15 @@ impl Worker {
         command.push(b'\n');
         let mut input = {
             let mut output = self.output.lock().map_err(|_| fault("协议进度读取失败"))?;
-            if output.closed || output.result.is_some() || output.step != expected {
+            if output.closed
+                || output.result.is_some()
+                || output.step != expected
+                || attempt.is_some_and(|attempt| attempt != output.phone_attempt)
+            {
                 return Err(fault("当前验证步骤已变更，请查看任务进度"));
             }
             let input = self.input.take().ok_or_else(|| fault("授权会话不可用"))?;
+            output.sms_error = None;
             output.step = next.into();
             output.logs.push(crate::diagnostics::lifecycle(message));
             input
@@ -423,6 +448,11 @@ impl Runtime {
                         }
                     }
                     Some("step") => {
+                        if value["step"] == "import_phone" && data.step == "import_sms_sending" {
+                            data.phone_attempt += 1;
+                            data.sms_error =
+                                Some(sms_feedback(&value).unwrap_or_else(|| "短信发送失败".into()));
+                        }
                         data.step = match value["step"].as_str() {
                             Some("session") => "session",
                             Some("login") => "login",
@@ -443,6 +473,9 @@ impl Runtime {
                                 "login" => "进入协议登录流程",
                                 "mfa" => "生成并提交 2FA 动态码",
                                 "reauth_email_code" => "等待手动输入账号邮箱收到的验证码",
+                                "import_phone" if data.phone_attempt > 0 => {
+                                    "短信发送失败，等待重新填写手机号"
+                                }
                                 "import_phone" => "等待填写手机号并发送短信验证码",
                                 "import_sms_code" => "短信已发送，等待填写六位验证码",
                                 "logout" => "使用现有授权发送退出请求",

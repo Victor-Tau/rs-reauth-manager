@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
-from diagnostics import describe_failure, stage_for_url, transport_reason
+from diagnostics import describe_failure, sms_send_failure, stage_for_url, transport_reason
 from consent import workspace_ids
 
 
@@ -20,8 +20,8 @@ def emit(event, **fields):
     sys.__stdout__.flush()
 
 
-def read_input(emit, step, field, pattern):
-    emit("step", step=step)
+def read_input(emit, step, field, pattern, **feedback):
+    emit("step", step=step, **feedback)
     command = json.loads(sys.stdin.readline(1024))
     value = command.get(field, "") if isinstance(command, dict) else ""
     if not isinstance(value, str) or not re.fullmatch(pattern, value):
@@ -138,6 +138,7 @@ def run(data):
         phone_required = False
         phone_started = False
         phone_error = None
+        sms_error = None
         session_continuation = False
 
         def trace(self, action, **fields):
@@ -192,7 +193,7 @@ def run(data):
             return next_url
 
         def _phone_request(self, path, payload):
-            response = self._oauth_request(
+            return self._oauth_request(
                 'POST', self.oauth_issuer + '/api/accounts/' + path,
                 json=payload, allow_redirects=False, timeout=30,
                 impersonate=self.login_impersonate,
@@ -200,14 +201,33 @@ def run(data):
                          'Origin': self.oauth_issuer, 'Referer': self.oauth_issuer + '/',
                          'User-Agent': self.login_user_agent, 'oai-device-id': self.login_device_id},
             )
-            if response.status_code != 200:
-                if response.status_code == 403:
-                    self.phone_error = 'phone_forbidden'
-                raise PhoneVerificationRequired(self.phone_error)
-            body = response.json()
-            if not isinstance(body, dict) or body.get('error'):
-                raise PhoneVerificationRequired(self.phone_error)
-            return self._response_next_url(response, self.oauth_issuer), self._oauth_page_type(body)
+
+        def _send_import_sms(self):
+            self.phone_error = 'phone_send_failed'
+            feedback = {}
+            while True:
+                phone = read_input(emit, 'import_phone', 'phone', r'\+[1-9][0-9]{7,14}', **feedback)
+                response = self._phone_request('add-phone/send', {'phone_number': phone, 'channel': 'sms'})
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = None
+                status = response.status_code
+                if status == 200 and isinstance(body, dict) and not body.get('error'):
+                    page = urlsplit(self._response_next_url(response, self.oauth_issuer))
+                    if (page.scheme == 'https' and page.netloc == 'auth.openai.com'
+                            and page.path.rstrip('/') == '/phone-verification'
+                            and self._oauth_page_type(body) == 'phone_otp_verification'):
+                        return
+                summary, retry = sms_send_failure(status, body, (phone, email, password, secret))
+                if not retry or response.headers.get('Retry-After'):
+                    self.sms_error = summary
+                    if status == 403:
+                        self.phone_error = 'phone_forbidden'
+                    raise PhoneVerificationRequired(self.phone_error)
+                # Another send requires a new command from the user in this same session.
+                feedback = {'smsError': summary}
+                self.last_oauth_error = ''
 
         def _oauth_complete_add_phone_for_continue(self, email, device_id, user_agent, impersonate, sms_client, current_url):
             self.trace('phone_required', stage='phone')
@@ -222,17 +242,18 @@ def run(data):
                     or page.netloc != 'auth.openai.com' or page.path.rstrip('/') != '/add-phone'):
                 raise PhoneVerificationRequired(self.phone_error)
             self.phone_started = True
-            phone = read_input(emit, 'import_phone', 'phone', r'\+[1-9][0-9]{7,14}')
-            self.phone_error = 'phone_send_failed'
-            verify_url, page_type = self._phone_request('add-phone/send', {'phone_number': phone, 'channel': 'sms'})
-            page = urlsplit(verify_url)
-            if (page.scheme != 'https' or page.netloc != 'auth.openai.com'
-                    or page.path.rstrip('/') != '/phone-verification' or page_type != 'phone_otp_verification'):
-                raise PhoneVerificationRequired(self.phone_error)
-
+            self._send_import_sms()
             code = read_code(emit, 'import_sms_code')
             self.phone_error = 'phone_verify_failed'
-            next_url, _ = self._phone_request('phone-otp/validate', {'code': code})
+            response = self._phone_request('phone-otp/validate', {'code': code})
+            if response.status_code != 200:
+                if response.status_code == 403:
+                    self.phone_error = 'phone_forbidden'
+                raise PhoneVerificationRequired(self.phone_error)
+            body = response.json()
+            if not isinstance(body, dict) or body.get('error'):
+                raise PhoneVerificationRequired(self.phone_error)
+            next_url = self._response_next_url(response, self.oauth_issuer)
             if not next_url or urlsplit(next_url).path.rstrip('/') in {'/phone-verification', '/add-phone'}:
                 raise PhoneVerificationRequired(self.phone_error)
             self.phone_error = None
@@ -420,6 +441,8 @@ def run(data):
                 elif oauth.phone_required:
                     result = {'error': 'phone_required'}
                 oauth.failed_authorization = describe_failure(result, attempt=oauth.last_attempt)
+                if oauth.sms_error:
+                    oauth.failed_authorization['smsError'] = oauth.sms_error
             return result
 
         def fallback(personal):

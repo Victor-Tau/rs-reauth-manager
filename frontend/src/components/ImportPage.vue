@@ -111,7 +111,7 @@ onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.cle
     <Notice v-if="error" role="alert" tone="danger">{{ error }}</Notice><Notice v-if="message" role="status" tone="success">{{ message }}</Notice>
     <div><ZButton :loading="loading" :disabled="busy" @click="load">刷新分组与代理</ZButton></div>
     <div class="import-layout">
-      <ImportPhone v-if="phoneJob" :key="phoneJob.requestId + ':' + phoneJob.step" :job="phoneJob" @submitted="emit('submitted')" />
+      <ImportPhone v-if="phoneJob" :key="phoneJob.requestId + ':' + phoneJob.step + ':' + (phoneJob.phoneAttempt ?? 0)" :job="phoneJob" @submitted="emit('submitted')" />
       <form autocomplete="off" @submit.prevent="submit">
         <fieldset class="settings-fields" :disabled="busy || !ready || !props.enabled">
           <ZCard as="div" class="settings-card" title="登录资料" description="密码与 2FA 密钥只在内存中使用，提交成功或离开页面时清空">
