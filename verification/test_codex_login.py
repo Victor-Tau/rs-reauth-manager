@@ -25,8 +25,11 @@ class CodexLoginTests(unittest.TestCase):
                 mfa_status=200, password_status=200, session_email=EMAIL,
                 workspaces=None, landing="/log-in-or-create-account", cookie=True, bounce=False, verify_original=False, token_workspace=None,
                 email_status=None, repeat_email=False, email_policy="wait", detect=False, require_original=False,
-                sms_status=None, send_status=200, sms_page="/phone-verification", repeat_phone=False):
+                sms_status=None, send_status=200, sms_page="/phone-verification", repeat_phone=False,
+                send_failures=()):
         calls, messages, sessions = [], [], []
+        failures = list(send_failures)
+        numbers = [f"+120255501{23+i}" for i in range(len(failures) + 1)]
         choices = workspaces if workspaces is not None else [
             {"id": "team-workspace", "name": "Example Team", "kind": "organization"},
             {"id": "personal-workspace", "name": None, "kind": "personal"},
@@ -114,10 +117,13 @@ class CodexLoginTests(unittest.TestCase):
                         body.update(continue_url="/add-phone", page={"type": "add_phone"})
                 elif method == "POST" and url.endswith("/api/accounts/add-phone/send"):
                     testcase.assertFalse(kwargs["allow_redirects"])
-                    testcase.assertEqual(kwargs["json"], {"phone_number": "+12025550123", "channel": "sms"})
+                    number = numbers[len(send_failures) - len(failures)]
+                    testcase.assertEqual(kwargs["json"], {"phone_number": number, "channel": "sms"})
                     status = send_status
                     body = {"continue_url": sms_page, "page": {"type": "phone_otp_verification"},
-                            "oai-client-auth-session": {"email": EMAIL, "phone_number": "+12025550123"}}
+                            "oai-client-auth-session": {"email": EMAIL, "phone_number": number}}
+                    if failures:
+                        status, body = failures.pop(0)
                 elif method == "POST" and url.endswith("/api/accounts/phone-otp/validate"):
                     testcase.assertFalse(kwargs["allow_redirects"])
                     testcase.assertEqual(kwargs["json"], {"code": "054321"})
@@ -145,7 +151,9 @@ class CodexLoginTests(unittest.TestCase):
 
         data = {"emailCodePolicy": email_policy, "mode": mode, "email": EMAIL, "notes": f"{EMAIL}----fixture-password----{SECRET}", "authorizationUrl": desktop_url(), "accountId": target, "proxy": ""}
         data.update(detectWorkspaces=detect, requireOriginalWorkspace=require_original, manualPhone=True)
-        commands = '{"code":"654321"}\n' if sms_status is None else '{"phone":"+12025550123"}\n{"code":"054321"}\n'
+        commands = '{"code":"654321"}\n'
+        if sms_status is not None:
+            commands = ''.join(json.dumps({"phone": number}) + '\n' for number in numbers) + '{"code":"054321"}\n'
         if verify_original:
             data["userId"] = "original-user"
         with patch.object(chatgpt_client, "create_http_session", side_effect=lambda **kw: Session()), \
@@ -167,7 +175,7 @@ class CodexLoginTests(unittest.TestCase):
             self.assertFalse(any("passwordless/" in u or "email-otp/" in u for _, _, u, _ in calls))
         self.assertLessEqual(sum(u.endswith("/password/verify") for _, _, u, _ in calls), 1)
         self.assertLessEqual(sum(u.endswith("/mfa/verify") for _, _, u, _ in calls), 1)
-        for secret in ["fixture-password", "private-session", "private-factor", "private-verify_mfa", "123456", "654321", "12025550123", "054321"]:
+        for secret in ["fixture-password", "private-session", "private-factor", "private-verify_mfa", "123456", "654321", "120255501", "054321"]:
             self.assertNotIn(secret, json.dumps(messages))
         return messages, calls
 
@@ -187,6 +195,31 @@ class CodexLoginTests(unittest.TestCase):
             self.assertEqual(messages[-1]["diagnostic"]["reason"], reason)
             self.assertNotIn("import_sms_code", [m.get("step") for m in messages])
             self.assertFalse(any(url.endswith("/phone-otp/validate") for _, _, url, _ in calls))
+
+    def test_import_phone_retry_keeps_login_and_redacts_api_errors(self):
+        messages, calls = self.execute(plan="plus", sms_status=200, send_failures=[
+            (400, {"error": {"code": "phone_number_invalid", "message": "Invalid number +1 (202) 555-0123",
+                             "internal": "private-session"}}),
+            (422, {"detail": {"message": "Please use a different phone number."}}),
+        ])
+        prompts = [m for m in messages if m.get("step") == "import_phone"]
+        self.assertEqual(len(prompts), 3)
+        self.assertNotIn("smsError", prompts[0])
+        self.assertEqual(prompts[1]["smsError"], "HTTP 400 · phone_number_invalid · Invalid number ***")
+        self.assertEqual(prompts[2]["smsError"], "HTTP 422 · Please use a different phone number.")
+        self.assertEqual(sum(url == URL for _, _, url, _ in calls), 1)
+        self.assertEqual(sum(url.endswith("/add-phone/send") for _, _, url, _ in calls), 3)
+        self.assertEqual(sum(url.endswith("/phone-otp/validate") for _, _, url, _ in calls), 1)
+        self.assertEqual(messages[-1]["event"], "complete")
+
+    def test_expired_or_limited_sms_session_shows_api_error_without_retry(self):
+        for status, code in [(400, "invalid_auth_step"), (429, "rate_limit_exceeded"), (403, "forbidden")]:
+            messages, calls = self.execute(plan="plus", sms_status=200, send_failures=[
+                (status, {"error": {"code": code, "message": "Cannot send now."}}),
+            ])
+            self.assertEqual(messages[-1]["event"], "error")
+            self.assertEqual(messages[-1]["smsError"], f"HTTP {status} · {code} · Cannot send now.")
+            self.assertEqual(sum(url.endswith("/add-phone/send") for _, _, url, _ in calls), 1)
 
     def test_import_sms_rejection_repeat_and_wrong_state_stop(self):
         for options in [{"sms_status": 400}, {"sms_status": 403}, {"sms_status": 200, "repeat_phone": True},

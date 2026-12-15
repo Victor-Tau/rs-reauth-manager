@@ -26,7 +26,7 @@ async function submit(cancel = false) {
   error.value = ''
   try {
     if (cancel) await api.cancel(props.job.requestId)
-    else await api.importPhone(props.job.requestId, sending.value ? 'send' : 'verify', value.value)
+    else await api.importPhone(props.job.requestId, sending.value ? 'send' : 'verify', value.value, props.job.phoneAttempt)
     submitted.value = true
     input.value = ''
     emit('submitted')
@@ -44,15 +44,17 @@ async function submit(cancel = false) {
       <div class="settings-fields">
         <p>{{ job.label || '当前导入账号' }}</p>
         <template v-if="!submitted && (sending || verifying)">
+          <Notice v-if="sending && job.smsError" tone="danger" role="alert">短信发送失败 · OpenAI · {{ job.smsError }}</Notice>
           <label v-if="sending" class="field-label">手机号
             <ZInput v-model="input" @keydown.enter.prevent="submit()" type="tel" inputmode="tel" :maxlength="28" autocomplete="off" placeholder="+86 138 0000 0000" aria-label="导入验证手机号" />
-            <small>请填写本人手机号，包含 + 和国家或地区代码，共 8 至 15 位数字</small>
+            <small v-if="job.smsError">请换用其他本人手机号，填写国际区号后手动重试，无需重新登录</small>
+            <small v-else>请填写本人手机号，包含 + 和国家或地区代码，共 8 至 15 位数字</small>
           </label>
           <label v-else class="field-label">短信验证码
             <ZInput v-model="input" @keydown.enter.prevent="submit()" inputmode="numeric" :maxlength="6" autocomplete="one-time-code" placeholder="请输入六位数字" aria-label="六位短信验证码" />
             <small role="status">短信已发送，请输入收到的验证码</small>
           </label>
-          <ZButton type="primary" @click="submit()" :loading="busy" :disabled="busy || !valid">{{ sending ? '发送短信验证码' : '验证并继续导入' }}</ZButton>
+          <ZButton type="primary" @click="submit()" :loading="busy" :disabled="busy || !valid">{{ verifying ? '验证并继续导入' : job.smsError ? '换号重试' : '发送短信验证码' }}</ZButton>
         </template>
         <p v-else role="status">{{ waitingForSms ? '正在请求短信验证码…' : '正在验证并继续导入…' }}</p>
         <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>

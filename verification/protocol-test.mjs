@@ -140,7 +140,7 @@ async function callback(meta, payload) {
     assert.equal(data.expected_version, old?.version ?? null)
     const version = (old?.version || 0) + 1
     const serialized = JSON.stringify(data.value)
-    assert.doesNotMatch(serialized, /12025550123|"054321"/)
+    assert.doesNotMatch(serialized, /120255501(23|45|46)|"054321"|Please use another number|Too many SMS requests|smsError/)
     assert.ok(Buffer.byteLength(serialized) <= 262144, 'Private state exceeds the manifest value limit')
     for (const secret of ['fixture-password', 'fixture:pass', 'secret-code', 'refreshToken', 'authorizationUrl', 'callbackUrl', 'fallback-private-rt', 'access_token', 'id_token', 'refresh_token', 'fixture-cookie']) {
       if (data.key === 'email-changes' && secret === 'fixture-password') {
@@ -682,7 +682,23 @@ try {
   assert.equal((await request('cancel', { requestId: firstId })).status, 200)
   await waitForPhone(secondId, 'import_phone')
   assert.equal((await sendPhone(secondId)).status, 200)
+  for (const [attempt, value] of [[1, '+12025550145'], [2, '+12025550146']]) {
+    let current
+    for (let i = 0; i < 100; i++) {
+      await tick()
+      current = (await request('jobs')).value.jobs.find(j => j.requestId === secondId)
+      if (current.phoneAttempt === attempt) break
+      await sleep(20)
+    }
+    assert.equal(current.step, 'import_phone')
+    assert.equal(current.phoneAttempt, attempt)
+    assert.match(current.smsError, /HTTP 400.*phone_number_invalid.*Please use another number/)
+    assert.equal((await request('import-phone', { requestId: secondId, action: 'send', value, attempt: attempt - 1 })).status, 400)
+    assert.equal((await verifyPhone(secondId)).status, 400)
+    assert.equal((await request('import-phone', { requestId: secondId, action: 'send', value, attempt })).status, 200)
+  }
   await waitForPhone(secondId, 'import_sms_code')
+  assert.equal((await request('jobs')).value.jobs.find(j => j.requestId === secondId).smsError, undefined)
   assert.equal((await verifyPhone(firstId)).status, 400)
   assert.equal((await verifyPhone(secondId, '1234ab')).status, 400)
   assert.equal((await request('reauth-email-code', { requestId: secondId, code: '054321' })).status, 400)
@@ -691,6 +707,15 @@ try {
   assert.equal((await finishImport(smsBatch.requestId, ':import:1')).status, 'success')
   assert.ok(!accounts.some(a => a.email === smsBatch.accounts[0].email))
   check('Manual SMS input stays bound to one active import and step across cancellation and batch continuation')
+  const limitedSms = importPayload('sms-import-limited')
+  assert.equal((await request('import', limitedSms)).status, 200)
+  const limitedId = limitedSms.requestId + ':import'
+  await waitForPhone(limitedId, 'import_phone')
+  assert.equal((await sendPhone(limitedId)).status, 200)
+  assert.equal((await finishImport(limitedSms.requestId)).status, 'failed')
+  assert.match((await request('jobs')).value.jobs.find(j => j.requestId === limitedId).message, /HTTP 429.*Too many SMS requests/)
+  assert.equal((await sendPhone(limitedId)).status, 400)
+  check('Repeated SMS rejections are transient and stale retries are refused, rate limiting ends the session')
   const badBatch = batch('batch-valid', 'batch-invalid'); badBatch.accounts[1].totpSecret = 'not-base32!'
   const beforeBadBatch = starts.length, beforeBadJobs = records.get('queue').value.jobs.length
   for (const value of [badBatch, { requestId: randomUUID(), accounts: [] }, batch('batch-duplicate', 'batch-duplicate'), batch('import-success'), { requestId: randomUUID(), accounts: Array.from({ length: 101 }, (_, i) => importPayload(`over-limit-${i}`)) }]) assert.equal((await request('import-batch', value)).status, 400)

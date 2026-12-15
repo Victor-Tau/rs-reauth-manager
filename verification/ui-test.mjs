@@ -76,7 +76,14 @@ try {
         }
         else if (input.path === 'api/import-phone') {
           const job = jobs.find(j => j.requestId === data.requestId)
-          if (data.action === 'send') job.step = 'import_sms_code'
+          if (data.action === 'send' && !data.attempt) {
+            job.smsError = 'HTTP 400 · phone_number_invalid · This phone number is invalid.'
+            job.phoneAttempt = 1
+          } else if (data.action === 'send') {
+            delete job.smsError
+            delete job.phoneAttempt
+            job.step = 'import_sms_code'
+          }
           else Object.assign(job, { accountId: 'imported-account', status: 'success', step: 'success', message: '账号已导入 CPR，参数校验通过', finishedAt: 2, logs: [{ at: 1, message: '授权确认 · 收到响应 · HTTP 200' }] })
           result = { ok: true }
         }
@@ -387,7 +394,17 @@ async function verifyImport(page, scope, child, width, errors) {
   assert.equal(await send.isDisabled(), true)
   await phone.fill('+1 202 555 0123')
   await send.click()
+  const rejected = scope.getByRole('alert').filter({ hasText: 'This phone number is invalid.' })
+  await rejected.waitFor()
+  assert.match(await rejected.innerText(), /HTTP 400.*phone_number_invalid/)
+  assert.equal(await sms.count(), 0)
+  assert.equal(await phone.inputValue(), '')
+  const retry = scope.getByRole('button', { name: '换号重试', exact: true })
+  assert.equal(await retry.isDisabled(), true)
+  await phone.fill('+1 202 555 0145')
+  await retry.click()
   await sms.waitFor()
+  assert.equal(await rejected.count(), 0)
   assert.equal(await phone.count(), 0)
   const verify = scope.getByRole('button', { name: '验证并继续导入' })
   await sms.fill('12345')
@@ -397,6 +414,7 @@ async function verifyImport(page, scope, child, width, errors) {
   await sms.waitFor({ state: 'detached' })
   assert.deepEqual(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/import-phone').map(c => JSON.parse(c.body))), [
     { requestId: `${imported.requestId}:import`, action: 'send', value: '+12025550123' },
+    { requestId: `${imported.requestId}:import`, action: 'send', value: '+12025550145', attempt: 1 },
     { requestId: `${imported.requestId}:import`, action: 'verify', value: '012345' }
   ])
   await scope.getByText('详细日志（1）', { exact: true }).click()

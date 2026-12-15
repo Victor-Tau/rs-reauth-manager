@@ -162,7 +162,7 @@ onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.cle
     <Notice v-if="error && !ready" role="alert" tone="danger">{{ error }}</Notice>
 
     <div class="import-layout">
-      <ImportPhone v-if="phoneJob" :key="phoneJob.requestId + ':' + phoneJob.step" :job="phoneJob" @submitted="emit('submitted')" />
+      <ImportPhone v-if="phoneJob" :key="phoneJob.requestId + ':' + phoneJob.step + ':' + (phoneJob.phoneAttempt ?? 0)" :job="phoneJob" @submitted="emit('submitted')" />
       <form autocomplete="off" @submit.prevent="submit">
         <fieldset class="settings-fields import-form" :disabled="busy || !ready || !props.enabled">
           <ZCard padding="none" class="import-card" aria-labelledby="import-login-title">

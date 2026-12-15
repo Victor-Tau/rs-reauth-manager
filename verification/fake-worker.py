@@ -68,6 +68,17 @@ if data['email'].startswith('sms-import'):
     print(json.dumps({'event': 'step', 'step': 'import_phone'}), flush=True)
     assert json.loads(sys.stdin.readline()) == {'phone': '+12025550123'}
     managed_roundtrip()
+    if data['email'].startswith('sms-import-success'):
+        for number in ['+12025550145', '+12025550146']:
+            print(json.dumps({'event': 'step', 'step': 'import_phone',
+                              'smsError': 'HTTP 400 · phone_number_invalid · Please use another number.'}), flush=True)
+            assert json.loads(sys.stdin.readline()) == {'phone': number}
+            managed_roundtrip()
+    if data['email'].startswith('sms-import-limited'):
+        print(json.dumps({'event': 'error', 'code': 'limited',
+                          'diagnostic': {'stage': 'phone_send', 'httpStatus': 429, 'reason': 'rate_limited'},
+                          'smsError': 'HTTP 429 · rate_limit_exceeded · Too many SMS requests.'}), flush=True)
+        sys.exit(0)
     print(json.dumps({'event': 'step', 'step': 'import_sms_code'}), flush=True)
     assert json.loads(sys.stdin.readline()) == {'code': '054321'}
     managed_roundtrip()
