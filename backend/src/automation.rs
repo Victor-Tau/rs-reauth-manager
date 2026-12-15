@@ -10,7 +10,7 @@ use serde_json::Value;
 
 const BLOCKED: u64 = 9_007_199_254_740_991;
 
-// 旧版本的时间戳和人工核对标记保持原格式，旧网络重试记录默认未使用版本冲突重试。
+// 旧版本的时间戳和人工核对标记保持原格式，旧网络重试记录默认未使用版本冲突重试
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Attempt {
@@ -245,7 +245,7 @@ pub async fn scan(host: &HostClient, queue: &mut Queue) -> Result<bool, PluginFa
             break;
         }
         let previous = queue.auto_attempts.get(id);
-        // 宿主自行恢复后结束本轮重试，释放记录。即便规则包含正常账号，本轮也不登录。
+        // 宿主自行恢复后结束本轮重试，释放记录，即便规则包含正常账号，本轮也不登录
         if a["status"] == "normal"
             && previous.is_some_and(|attempt| attempt.revision_retry() && attempt.ready(time, &queue.automation))
             && !queue.jobs.iter().any(|job| job.account_id == id && job.active())
@@ -273,7 +273,7 @@ pub async fn scan(host: &HostClient, queue: &mut Queue) -> Result<bool, PluginFa
             id.into(),
             true,
         ));
-        // 排队和启动前检查也受冷却限制，只有真正发生的网络故障才消耗重试次数。
+        // 排队和启动前检查也受冷却限制，只有真正发生的网络故障才消耗重试次数
         let attempt = match previous {
             Some(Attempt::Retry {
                 failures,

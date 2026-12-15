@@ -24,7 +24,7 @@ accounts[0].groups.push({ id: 'g2', name: 'Shared Group', privateField: 'fixture
 free.groups = []
 const revisions = new Map(accounts.map(a => [a.id, 1]))
 const records = new Map(), handles = new Map(), starts = [], completes = []
-const disables = [], saves = [], credentials = new Map()
+const disables = [], enables = [], saves = [], credentials = new Map()
 const proxies = [{ name: 'Fixture Proxy', hasAuthentication: true, id: 'proxy_default', endpoint: 'http://127.0.0.1:21001', enabled: true, revision: 1 }]
 const accountProxies = new Map()
 const importFlows = new Map(), importTransports = new Map(), importUpdates = []
@@ -94,7 +94,11 @@ async function callback(meta, payload) {
     return result(meta.id, { eof: !chunk }, chunk)
   }
   const data = payload.length ? JSON.parse(payload.toString()) : meta.params
-  if (meta.method === 'host.auth.get_runtime') { assert.ok(payload.length); assert.deepEqual(meta.params, {}); return result(meta.id, {}, { account_id: data.account_id, provider_id: 'openai', credential_revision: revisions.get(data.account_id), credential_state: data.account_id === 'same_expired' ? 'expired' : 'ready' }) }
+  if (meta.method === 'host.auth.get_runtime') {
+    assert.ok(payload.length); assert.deepEqual(meta.params, {})
+    const expiry = data.account_id === 'activate_stale_token' ? Date.now() - 1000 : data.account_id === 'activate_missing_expiry' ? null : Date.now() + 3600000
+    return result(meta.id, {}, { account_id: data.account_id, provider_id: 'openai', credential_revision: revisions.get(data.account_id), credential_state: ['same_expired', 'activate_expired'].includes(data.account_id) ? 'expired' : 'ready', access_token_expires_at_ms: expiry })
+  }
   if (meta.method === 'host.auth.get') {
     assert.ok(payload.length); assert.deepEqual(meta.params, {}); assert.deepEqual(Object.keys(data), ['account_id'])
     const a = accounts.find(a => a.id === data.account_id)
@@ -104,7 +108,7 @@ async function callback(meta, payload) {
   if (meta.method === 'host.auth.save') {
     assert.ok(payload.length); assert.deepEqual(meta.params, {}); assert.equal(data.action, 'replace')
     const a = accounts.find(a => a.id === data.account_id), old = credentials.get(a.id)
-    assert.equal(a.enabled, a.id.startsWith('same_') && a.id !== 'same_disabled'); assert.equal(a.capacity.usedSlots, 0); assert.equal(data.credential_revision, revisions.get(a.id))
+    assert.equal(a.enabled, a.id.startsWith('same_') && !['same_disabled', 'same_activate'].includes(a.id)); assert.equal(a.capacity.usedSlots, 0); assert.equal(data.credential_revision, revisions.get(a.id))
     for (const key of ['schema_version', 'installation_id', 'transport', 'cookies', 'client_id', 'scopes', 'oauth_client_id', 'oauth_scope']) assert.deepEqual(data.facts.material[key], old.facts.material[key])
     assert.equal(data.facts.email, old.facts.email); assert.equal(data.facts.upstream_user_id, old.facts.upstream_user_id)
     assert.ok(data.facts.name.trim() && Buffer.byteLength(data.facts.name) <= 200 && !/\p{Cc}/u.test(data.facts.name))
@@ -164,7 +168,10 @@ async function callback(meta, payload) {
         ({ id, provider, authenticationKind, name, email })), Number(url.searchParams.get('page')), memberPageSize)
     }
     else if (url.pathname === '/api/admin/account-groups/options') dataReply = pageOf(groups, Number(url.searchParams.get('page')), 200)
-    else if (url.pathname === '/api/admin/accounts') { assert.equal(meta.params.method, 'GET'); dataReply = { items: accounts } }
+    else if (url.pathname === '/api/admin/accounts') {
+      assert.equal(meta.params.method, 'GET')
+      dataReply = pageOf(accounts, Number(url.searchParams.get('page')), Number(url.searchParams.get('pageSize')))
+    }
     else if (url.pathname === '/api/admin/accounts/detail') { assert.equal(meta.params.method, 'GET'); dataReply = { account: accounts.find(a => a.id === url.searchParams.get('accountId')), credentialConfiguration: { transport: importTransports.get(url.searchParams.get('accountId')) || 'http' } } }
     else if (url.pathname === '/api/admin/accounts/export') assert.fail('Platform proxies must never export accounts')
     else if (url.pathname === '/api/admin/accounts/oauth/start') {
@@ -173,11 +180,21 @@ async function callback(meta, payload) {
       else { assert.deepEqual(Object.keys(data).sort(), ['name', 'outboundProxyId', 'provider']); const flowId = `import_flow_${importFlows.size}`; importFlows.set(flowId, data); dataReply = { flowId, authorizationUrl: nativeAuthorization } }
     }
     else if (url.pathname === '/api/admin/accounts/batch-update') {
-      assert.equal(meta.params.method, 'POST'); assert.deepEqual(Object.keys(data).sort(), ['accountIds', 'enabled']); assert.equal(data.accountIds.length, 1); assert.equal(data.enabled, false)
+      assert.equal(meta.params.method, 'POST'); assert.deepEqual(Object.keys(data).sort(), ['accountIds', 'enabled']); assert.equal(data.accountIds.length, 1); assert.equal(typeof data.enabled, 'boolean')
       const a = accounts.find(a => a.id === data.accountIds[0]); assert.equal(a.capacity.usedSlots, 0)
-      disables.push(a.id); dataReply = {}
-      if (a.id === 'fb_disable_failure') { status = 502; code = 50201 }
-      else { a.enabled = false; if (a.id === 'fb_disable_race') revisions.set(a.id, revisions.get(a.id) + 1); if (a.id === 'fb_inflight_race') a.capacity.usedSlots = 1 }
+      dataReply = {}
+      if (data.enabled) {
+        assert.equal(a.enabled, false)
+        assert.ok(revisions.get(a.id) > 1)
+        assert.ok(completes.some(c => c.flowId === `flow_${a.id}`) || saves.includes(a.id))
+        enables.push(a.id)
+        if (a.id === 'activate_rejected') { status = 502; code = 50201 }
+        else if (a.id !== 'activate_not_written') a.enabled = true
+      } else {
+        disables.push(a.id)
+        if (a.id === 'fb_disable_failure') { status = 502; code = 50201 }
+        else { a.enabled = false; if (a.id === 'fb_disable_race') revisions.set(a.id, revisions.get(a.id) + 1); if (a.id === 'fb_inflight_race') a.capacity.usedSlots = 1 }
+      }
     }
     else if (url.pathname === '/api/admin/accounts/update') {
       importUpdates.push(structuredClone(data)); const a = accounts.find(a => a.id === data.accountId); assert.ok(a)
@@ -198,7 +215,9 @@ async function callback(meta, payload) {
     else if (url.pathname === '/api/admin/accounts/oauth/complete') {
       assert.equal(meta.params.method, 'POST'); assert.deepEqual(Object.keys(data).sort(), ['callbackUrl', 'flowId', 'provider']); completes.push(structuredClone(data)); const a = accounts.find(a => `flow_${a.id}` === data.flowId)
       assert.ok(a); a.status = 'normal'; a.accessTokenExpiresAt = '2026-10-24T00:00:00Z'; dataReply = { accountId: a.id }; status = 201
-      if (failComplete) { status = 502; code = 50201; dataReply = null }
+      if (failComplete || a.id === 'activate_failed') { status = 502; code = 50201; dataReply = null }
+      else if ((a.id.startsWith('activate_') && a.id !== 'activate_no_revision') || a.id === 'logout_good') revisions.set(a.id, revisions.get(a.id) + 1)
+      if (a.id === 'activate_busy') a.capacity.usedSlots = 1
     } else throw new Error(`Unexpected route ${url.pathname}`)
     const handle = randomUUID(); handles.set(handle, Buffer.from(JSON.stringify({ code, message: code === 200 ? 'ok' : 'secret-code fixture-password', data: dataReply })))
     return result(meta.id, { status, version: 'HTTP/1.1', headers: [], body: { kind: 'handle', handle }, response: null, session: false })
@@ -974,6 +993,104 @@ try {
   assert.deepEqual((await request('email-settings', { emailSuffix: '' })).value, { emailSuffix: '' })
   assert.ok(records.get('email-changes').value.records.some(r => r.requestId === lostEmail.requestId && r.credentials))
   check('Clearing the saved suffix while disabled preserves existing email-change history and credentials')
+
+  assert.equal((await request('jobs')).value.enableAfterReauth, false)
+  assert.equal((await request('config', { enabled: true, enableAfterReauth: 'true' })).status, 400)
+  assert.equal((await request('config', { enabled: true, enableAfterReauth: true })).value.enableAfterReauth, true)
+  await stop(); await start()
+  assert.equal((await request('jobs')).value.enableAfterReauth, true)
+  assert.equal((await request('config', { enabled: true })).value.enableAfterReauth, true)
+  check('Enable-after-reauth defaults off, requires a boolean, survives restart and is preserved by old config requests')
+
+  const paused = id => { const a = proxyAccount(id); a.enabled = false; return a }
+  const firstActivated = paused('activate_single')
+  const preserved = structuredClone(firstActivated)
+  const secondActivated = fallbackAccount('same_activate')
+  secondActivated.enabled = false
+  await submit([firstActivated.id, secondActivated.id])
+  for (const account of [firstActivated, secondActivated]) {
+    const result = await finish(account.id)
+    assert.equal(result.status, 'success')
+    assert.match(result.message, /已启用调度/)
+    assert.equal(account.enabled, true)
+  }
+  for (const k of ['id', 'name', 'groups', 'notes', 'weight', 'concurrencyLimit', 'modelAccess', 'quotaLimits', 'outboundProxyEndpoint', 'accountId']) assert.deepEqual(firstActivated[k], preserved[k])
+  assert.deepEqual(enables, ['activate_single', 'same_activate'])
+  check('Normal native and same-workspace credential writeback in one batch only enable verified accounts, preserving other settings')
+
+  const already = proxyAccount('activate_already')
+  const previouslyLoggedOut = accounts.find(a => a.id === 'logout_good')
+  previouslyLoggedOut.notes = make('logout_good').notes
+  await submit([already.id, previouslyLoggedOut.id])
+  assert.equal((await finish(already.id)).status, 'success'); assert.ok(already.enabled)
+  assert.match((await finish(previouslyLoggedOut.id)).message, /手动启用/); assert.equal(previouslyLoggedOut.enabled, false)
+  const automatic = proxyAccount('activate_auto')
+  const excluded = paused('activate_excluded')
+  excluded.status = 'disabled'
+  automatic.groups = excluded.groups = [{ id: 'activate-only', name: 'Activate test' }]
+  const activateAuto = { ...logoutAutoConfig, groupIds: ['activate-only'], statuses: ['error'], enabledOnly: false }
+  assert.equal((await request('config', { enabled: true, automation: activateAuto })).status, 200)
+  const scan = await tick()
+  assert.equal(scan.status, 200, JSON.stringify(scan.value))
+  assert.equal(job(automatic.id)?.status, 'running')
+  assert.equal(job(excluded.id), undefined)
+  assert.equal((await finish(automatic.id)).status, 'success'); assert.equal(automatic.enabled, true)
+  assert.equal(job(automatic.id).automatic, true)
+  assert.equal(excluded.enabled, false)
+  await request('config', { enabled: true, automation: { ...activateAuto, enabled: false } })
+  assert.deepEqual(enables, ['activate_single', 'same_activate'])
+  check('The new setting does not expand automatic scan matches, rewrite enabled accounts, or remove logout holds')
+
+  const nativeFailures = ['activate_failed', 'activate_busy', 'activate_expired', 'activate_stale_token', 'activate_missing_expiry', 'activate_no_revision']
+  for (const id of nativeFailures) {
+    const a = paused(id)
+    await submit([id])
+    const result = await finish(id)
+    assert.equal(result.status, 'review')
+    assert.equal(a.enabled, false)
+  }
+  assert.equal(enables.length, 2)
+  for (const id of ['activate_rejected', 'activate_not_written']) {
+    const a = paused(id); await submit([id])
+    const beforeEnable = enables.length
+    assert.equal((await finish(id)).status, 'review')
+    assert.equal(a.enabled, false)
+    await tick(); await tick()
+    assert.equal(enables.length, beforeEnable + 1)
+  }
+  const switchedOff = paused('activate_disabled_midflight'); await submit([switchedOff.id]); await tick()
+  assert.equal(job(switchedOff.id).status, 'running')
+  await request('config', { enabled: true, enableAfterReauth: false })
+  assert.equal((await finish(switchedOff.id)).status, 'success'); assert.equal(switchedOff.enabled, false)
+  const switchedOn = paused('activate_enabled_midflight'); await submit([switchedOn.id]); await tick()
+  assert.equal(job(switchedOn.id).status, 'running')
+  await request('config', { enabled: true, enableAfterReauth: true })
+  assert.equal((await finish(switchedOn.id)).status, 'success'); assert.equal(switchedOn.enabled, false)
+  const changed = paused('activate_changed'); await submit([changed.id]); await tick(); changed.weight++
+  assert.equal((await finish(changed.id)).status, 'review'); assert.equal(changed.enabled, false)
+  assert.equal(enables.length, 4)
+  check('Failed or uncertain writebacks, busy accounts, runtime changes and policy changes do not enable an unverified account or replay')
+
+  const freeWithSetting = fallbackAccount('fb_enable_policy')
+  await submit([freeWithSetting.id]); assert.equal((await finish(freeWithSetting.id)).step, 'free'); assert.equal(freeWithSetting.enabled, false)
+  const forcedFree = fallbackAccount('free_fallback_no_candidates_policy')
+  await submit([forcedFree.id]); assert.equal((await finish(forcedFree.id)).status, 'failed')
+  assert.equal((await request('free-fallback', { sourceRequestId: job(forcedFree.id).requestId, requestId: randomUUID(), confirmation: 'fallback_free_and_disable' })).status, 200)
+  assert.equal((await finish(forcedFree.id)).step, 'free'); assert.equal(forcedFree.enabled, false)
+  const forceWithSetting = fallbackAccount('force_enable_policy')
+  await submit([forceWithSetting.id]); assert.equal((await finish(forceWithSetting.id)).status, 'failed')
+  assert.equal((await request('force-submit', { sourceRequestId: job(forceWithSetting.id).requestId, workspaceId: 'alternate-workspace', requestId: randomUUID(), confirmation: 'replace_workspace_and_disable' })).status, 200)
+  assert.equal((await finish(forceWithSetting.id)).status, 'success'); assert.equal(forceWithSetting.enabled, false)
+  assert.equal(enables.length, 4)
+  check('Free fallback and administrator-confirmed workspace replacement still disable scheduling with the setting on')
+
+  const importWithSetting = importPayload('import-keep-disabled', { settings: { ...payload.settings, enabled: false } })
+  assert.equal((await request('import', importWithSetting)).status, 200)
+  const importResult = await finishImport(importWithSetting.requestId)
+  assert.equal(importResult.status, 'success')
+  assert.equal(accounts.find(a => a.id === importResult.accountId).enabled, false)
+  assert.equal(enables.length, 4)
+  check('Enabling reauth scheduling never overrides the account import setting')
 
   await stop(); assert.equal(errors, ''); console.log(`Verified ${passed} protocol scenarios`)
 } catch (error) { child?.kill(); console.error(error); process.exitCode = 1 }

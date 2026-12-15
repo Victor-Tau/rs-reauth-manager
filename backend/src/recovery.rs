@@ -126,7 +126,7 @@ impl From<PluginFault> for WriteError {
     }
 }
 
-// 仅在写入前识别版本前进。配置变化、版本回退、写入或读回错误都要人工核对。
+// 仅在写入前识别版本前进，配置变化、版本回退、写入或读回错误都要人工核对
 pub fn unchanged(a: &Value, snapshot: &Value, expected: &Value) -> Result<(), WriteError> {
     require_idle(a)?;
     if settings(a) != *expected {
@@ -174,7 +174,7 @@ pub async fn commit(
     id: &str,
     snapshot: &Value,
     output: &Value,
-) -> Result<Option<&'static str>, WriteError> {
+) -> Result<(Option<&'static str>, Value), WriteError> {
     let original = &snapshot["settings"];
     let (identity, access) = validate(output, original)?;
     let current = detail(host, id).await?;
@@ -187,7 +187,7 @@ pub async fn commit(
     )
     .await?;
     let mut facts = credential.facts;
-    // CPR 3.66 的 OAuth 凭据使用 v2。沿用宿主原格式及注册信息，不转换版本。
+    // CPR 3.66 的 OAuth 凭据使用 v2，沿用宿主原格式及注册信息，不转换版本
     if !matches!(
         facts.material.get("schema_version").and_then(Value::as_u64),
         Some(1 | 2)
@@ -242,7 +242,7 @@ pub async fn commit(
         return Err(fault("本次授权的 OAuth 主体与原账号不一致，未提交凭据").into());
     }
     if Some(credential.credential_revision) != snapshot["credentialRevision"].as_u64() {
-        // get_runtime 与 get 之间也可能发生刷新。再次读取配置，不能仅凭单次不一致重试。
+        // get_runtime 与 get 之间也可能发生刷新，再次读取配置，不能仅凭单次不一致重试
         unchanged(&detail(host, id).await?, snapshot, original)?;
         return Err(fault("宿主返回的凭据版本不一致，未提交凭据").into());
     }
@@ -285,7 +285,7 @@ pub async fn commit(
         .map_err(|_| fault("提交前读取账号状态失败，尚未提交工作区授权，请核对账号"))?;
     unchanged(&before, snapshot, &expected)?;
     if facts.name.trim().is_empty() {
-        // CPR 的 host.auth.save 要求名称非空且最多 200 字节。
+        // CPR 的 host.auth.save 要求名称非空且最多 200 字节
         facts.name = facts
             .email
             .as_deref()
@@ -338,7 +338,7 @@ pub async fn commit(
     {
         return Err(review("读回的账号配置或凭据版本不一致").into());
     }
-    // 额度、限流和停用影响调度状态，授权写回以独立的凭据状态及读回为准。
+    // 额度、限流和停用影响调度状态，授权写回以独立的凭据状态及读回为准
     let ready = after["_credentialState"]
         .as_str()
         .map_or(after["status"] == "normal", |state| state == "ready");
@@ -367,5 +367,5 @@ pub async fn commit(
     {
         return Err(review("读回的凭据或身份不一致").into());
     }
-    Ok(receipt_error)
+    Ok((receipt_error, after))
 }
