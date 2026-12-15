@@ -73,7 +73,7 @@ try {
         }
         else if (input.path === 'api/options') result = { groups: [{ id: 'g1', name: '测试组' }], proxies: [{ id: 'p1', name: '测试代理', endpoint: 'http://127.0.0.1:21001', enabled: true, hasAuthentication: true, accountCount: 0 }] }
         else if (input.path === 'api/import') {
-          jobs.push({ requestId: `${data.requestId}:import`, label: data.email, accountId: '', kind: 'import', status: 'running', step: 'import_phone', message: '', startedAt: 1, finishedAt: null }); result = { jobs }
+          jobs.push({ requestId: `${data.requestId}:import`, label: data.email, accountId: '', kind: 'import', status: 'running', logs: Array.from({ length: 40 }, (_, i) => ({ at: 1, message: '阶段 ' + i })), step: 'import_phone', message: '', startedAt: 1, finishedAt: null }); result = { jobs }
         }
         else if (input.path === 'api/import-phone') {
           const job = jobs.find(j => j.requestId === data.requestId)
@@ -314,6 +314,11 @@ async function verifyImport(page, scope, child, width, errors) {
   assert.equal(await importer.getByRole('radiogroup', { name: '导入方式' }).count(), 1)
   await page.screenshot({ path: resolve(root, `.cache/reauth-ui/import-form-${width}.png`), animations: 'disabled' })
   assert.ok(!await modelList.isVisible())
+  if (width === 1440) {
+    const optionsBox = await importer.locator('.import-options').boundingBox()
+    const liveBox = await importer.locator('.import-live').boundingBox()
+    assert.ok(liveBox.x >= optionsBox.x + optionsBox.width)
+  }
   const settings = importer.locator('button[aria-controls="import-options"]')
   if (width < 640) {
     assert.equal(await settings.getAttribute('aria-expanded'), 'false')
@@ -398,9 +403,16 @@ async function verifyImport(page, scope, child, width, errors) {
   const sms = scope.getByLabel('六位短信验证码')
   const send = scope.getByRole('button', { name: '发送短信验证码' })
   await phone.waitFor()
+  const live = importer.getByLabel('实时导入日志')
+  assert.match(await live.innerText(), /阶段 39/)
+  assert.ok(await live.evaluate(el => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop < 2))
+  assert.equal(await importer.locator('.import-result').count(), 0)
   assert.equal(await sms.count(), 0)
   const phoneBox = await phone.boundingBox(), emailBox = await scope.getByLabel('导入账号邮箱').boundingBox()
   assert.ok(width > 920 ? phoneBox.x > emailBox.x + emailBox.width : phoneBox.y < emailBox.y)
+  assert.equal(await phone.inputValue(), '+')
+  await phone.fill('')
+  assert.equal(await phone.inputValue(), '')
   await phone.fill('1234')
   assert.equal(await send.isDisabled(), true)
   await phone.fill('+1 202 555 0123')
@@ -409,12 +421,13 @@ async function verifyImport(page, scope, child, width, errors) {
   await rejected.waitFor()
   assert.match(await rejected.innerText(), /HTTP 400.*phone_number_invalid/)
   assert.equal(await sms.count(), 0)
-  assert.equal(await phone.inputValue(), '')
+  assert.equal(await phone.inputValue(), '+')
   const retry = scope.getByRole('button', { name: '换号重试', exact: true })
   assert.equal(await retry.isDisabled(), true)
   await phone.fill('+1 202 555 0145')
   await retry.click()
   await sms.waitFor()
+  assert.equal(await sms.inputValue(), '')
   assert.equal(await rejected.count(), 0)
   assert.equal(await phone.count(), 0)
   const verify = scope.getByRole('button', { name: '验证并继续导入' })
@@ -423,6 +436,8 @@ async function verifyImport(page, scope, child, width, errors) {
   await sms.fill('012345')
   await verify.click()
   await sms.waitFor({ state: 'detached' })
+  await importer.locator('.import-result').first().waitFor()
+  assert.match(await live.innerText(), /暂无正在进行/)
   assert.deepEqual(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/import-phone').map(c => JSON.parse(c.body))), [
     { requestId: `${imported.requestId}:import`, action: 'send', value: '+12025550123' },
     { requestId: `${imported.requestId}:import`, action: 'send', value: '+12025550145', attempt: 1 },

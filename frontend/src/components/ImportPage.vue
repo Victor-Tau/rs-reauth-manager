@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ZButton } from '@codex-proxy/ui/button'
 import { ZCard } from '@codex-proxy/ui/card'
 import { ZSegmented } from '@codex-proxy/ui/segmented'
-import { ChevronRight, ClipboardPaste, History, LockKeyhole, RefreshCw, SlidersHorizontal, UserRound, UsersRound } from '@lucide/vue'
+import { ChevronRight, ClipboardPaste, History, LockKeyhole, RefreshCw, SquareTerminal, SlidersHorizontal, UserRound, UsersRound } from '@lucide/vue'
 import ImportPhone from './ImportPhone.vue'
 import Notice from './Notice.vue'
 import ProxyAuthFields from './ProxyAuthFields.vue'
@@ -79,7 +79,19 @@ watch(phoneJob, (current, previous) => {
     error.value = [result.label, result.message].filter(Boolean).join(' · ')
   }
 })
-const imports = computed(() => [...props.jobs].filter(j => j.kind === 'import').reverse().slice(0, 100))
+const imports = computed(() => props.jobs.filter(j => j.kind === 'import'))
+const completed = computed(() => imports.value.filter(j => !isActive(j)).reverse().slice(0, 100))
+const running = computed(() => imports.value.filter(j => j.status === 'running'))
+const queued = computed(() => imports.value.filter(j => j.status === 'queued').length)
+const terminal = ref<HTMLElement>()
+const output = computed(() => running.value.flatMap(job => [
+  job.label || job.requestId,
+  ...(job.logs || []).map(log => `[${displayTime(log.at)}] ${log.message}`),
+  [progress(job), job.message].filter(Boolean).join(' · '),
+]).join('\n'))
+watch([output, terminal], () => {
+  if (terminal.value) terminal.value.scrollTop = terminal.value.scrollHeight
+}, { flush: 'post' })
 const proxyOptions = computed(() => [{ value: '', label: '直连（不使用代理）' }, ...options.value.proxies.map(p => ({ value: p.id, label: `${p.name} · ${p.endpoint}${p.enabled ? '' : '（已禁用）'}`, disabled: !p.enabled }))])
 const selectedProxy = computed(() => options.value.proxies.find(p => p.id === proxyId.value))
 const submittedJob = computed(() => props.jobs.find(j => j.requestId === submittedId.value))
@@ -147,16 +159,6 @@ onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.cle
 </script>
 <template>
   <section class="settings-page import-page" :class="{ 'import-verification': phoneJob }" aria-label="账号导入">
-    <header class="import-heading">
-      <div>
-        <h2 class="page-title">账号导入</h2>
-        <p>通过 CPR 原生 OAuth 创建账号</p>
-      </div>
-      <ZButton variant="plain" :loading="loading" :disabled="busy || loading" @click="load">
-        <template #icon><RefreshCw :size="15" aria-hidden="true" /></template>
-        刷新分组与代理
-      </ZButton>
-    </header>
     <Notice v-if="!props.enabled" tone="warning">请先开启页面顶部的插件总开关</Notice>
     <Notice v-if="pending && !phoneJob" tone="info">当前有授权任务正在执行，请等待队列结束后导入</Notice>
     <Notice v-if="error && !ready" role="alert" tone="danger">{{ error }}</Notice>
@@ -164,7 +166,7 @@ onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.cle
     <div class="import-layout">
       <ImportPhone v-if="phoneJob" :key="phoneJob.requestId + ':' + phoneJob.step + ':' + (phoneJob.phoneAttempt ?? 0)" :job="phoneJob" @submitted="emit('submitted')" />
       <form autocomplete="off" @submit.prevent="submit">
-        <fieldset class="settings-fields import-form" :disabled="busy || !ready || !props.enabled">
+        <fieldset class="settings-fields import-form" :disabled="busy || loading || !props.enabled">
           <ZCard padding="none" class="import-card" aria-labelledby="import-login-title">
             <header class="import-row">
               <h3 id="import-login-title"><LockKeyhole :size="18" aria-hidden="true" />登录资料</h3>
@@ -220,8 +222,12 @@ onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.cle
           <ZCard padding="none" class="import-card import-options" aria-labelledby="import-options-title">
             <header class="import-row">
               <h3 id="import-options-title"><SlidersHorizontal :size="18" aria-hidden="true" />账号参数</h3>
-              <ZSwitch v-model="enabled" label="导入完成后启用调度" aria-label="导入完成后启用调度" />
+              <ZButton native-type="button" variant="plain" :loading="loading" :disabled="busy || loading" @click="load">
+                <template #icon><RefreshCw :size="15" aria-hidden="true" /></template>
+                刷新分组与代理
+              </ZButton>
             </header>
+            <ZSwitch v-model="enabled" label="导入完成后启用调度" aria-label="导入完成后启用调度" />
             <ZButton class="import-toggle" variant="plain" size="large" aria-controls="import-options"
               :aria-expanded="settingsExpanded" @click="settingsExpanded = !settingsExpanded">
               <span>{{ transport === 'http' ? 'SSE' : 'WS' }} · {{ proxyId ? selectedProxy?.name || '已选代理' : '直连' }} · {{ modelIds.length }} 个模型</span>
@@ -280,6 +286,14 @@ onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.cle
             </div>
           </ZCard>
 
+          <ZCard padding="none" class="import-card import-live" aria-labelledby="import-live-title">
+            <header class="import-row">
+              <h3 id="import-live-title"><SquareTerminal :size="18" aria-hidden="true" />正在导入</h3>
+              <span v-if="queued" class="import-detail">排队中 {{ queued }} 个</span>
+            </header>
+            <pre ref="terminal" class="import-scroll" tabindex="0" role="log" aria-label="实时导入日志">{{ output || (queued ? '等待开始导入…' : '暂无正在进行的导入任务') }}</pre>
+          </ZCard>
+
           <ZCard as="div" padding="none" class="import-card import-review">
             <div class="settings-fields">
               <div class="import-notes">
@@ -307,19 +321,21 @@ onUnmounted(() => { password.value = ''; secret.value = ''; proxyAuth.value?.cle
       <span v-if="submittedJob" role="status">{{ progress(submittedJob) }} · {{ submittedJob.message }}</span>
       <ZButton v-if="pending" type="danger" variant="plain" :disabled="busy" @click="stopQueue">停止导入及当前队列</ZButton>
     </div>
-    <ZCard v-if="imports.length" padding="none" class="import-card" aria-labelledby="import-history-title">
+    <ZCard v-if="completed.length" padding="none" class="import-card import-history" aria-labelledby="import-history-title">
       <h3 id="import-history-title"><History :size="18" aria-hidden="true" />最近导入任务</h3>
-      <article v-for="j in imports" :key="j.requestId" class="import-result">
-        <span v-if="j.label">{{ j.label }}</span>
-        <strong :class="{ danger: ['review', 'failed', 'interrupted'].includes(j.status), success: j.status === 'success' }">{{ progress(j) }}</strong>
-        <span>{{ j.message || '正在处理' }}</span>
-        <ZButton v-for="choice in j.workspaceChoices || []" :key="choice.id" size="small" :disabled="busy" @click="chooseWorkspace(choice.id)">
-          使用工作区 {{ choice.name ? choice.name + '（' + choice.id + '）' : choice.id }}
-        </ZButton>
-        <code v-if="j.accountId" class="mono">{{ j.accountId }}</code>
-        <time>{{ displayTime(j.finishedAt || j.startedAt) }}</time>
-        <JobLogs :job="j" />
-      </article>
+      <div class="import-scroll" tabindex="0" aria-label="已结束的导入任务">
+        <article v-for="j in completed" :key="j.requestId" class="import-result">
+          <span v-if="j.label">{{ j.label }}</span>
+          <strong :class="{ danger: ['review', 'failed', 'interrupted'].includes(j.status), success: j.status === 'success' }">{{ progress(j) }}</strong>
+          <span>{{ j.message || '已结束' }}</span>
+          <ZButton v-for="choice in j.workspaceChoices || []" :key="choice.id" size="small" :disabled="busy" @click="chooseWorkspace(choice.id)">
+            使用工作区 {{ choice.name ? choice.name + '（' + choice.id + '）' : choice.id }}
+          </ZButton>
+          <code v-if="j.accountId" class="mono">{{ j.accountId }}</code>
+          <time>{{ displayTime(j.finishedAt || j.startedAt) }}</time>
+          <JobLogs :job="j" />
+        </article>
+      </div>
     </ZCard>
   </section>
 </template>

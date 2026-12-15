@@ -10,7 +10,7 @@ import Notice from './Notice.vue'
 const props = defineProps<{ job: Job }>()
 const emit = defineEmits<{ submitted: [] }>()
 const panel = ref<HTMLElement>()
-const input = ref(''), error = ref('')
+const input = ref(props.job.step === 'import_phone' ? '+' : ''), error = ref('')
 const busy = ref(false), submitted = ref(false)
 const sending = computed(() => props.job.step === 'import_phone')
 const verifying = computed(() => props.job.step === 'import_sms_code')
