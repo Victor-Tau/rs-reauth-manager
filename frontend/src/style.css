@@ -90,6 +90,12 @@ h2, h3 { margin: 0; }
 .card-title { font-size: var(--z-font-size-lg); font-weight: 700; margin-bottom: 4px; }
 .card-desc { color: var(--z-color-text-tertiary); font-size: var(--z-font-size-sm); margin-bottom: 14px; }
 .settings-card { display: grid; gap: 14px; }
+.scheduling-option { display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: center; gap: 6px 16px; padding-block: 12px; }
+.scheduling-option + .scheduling-option { border-top: 1px solid var(--z-color-border-secondary); }
+.scheduling-option > label { justify-self: start; }
+@media (max-width: 700px) {
+  .scheduling-option { grid-template-columns: minmax(0, 1fr); }
+}
 .settings-fields { display: grid; gap: 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .settings-fields > .field-label, .form-grid > .field-label { display: grid; gap: 6px; font-size: var(--z-font-size-sm); font-weight: 600; color: var(--z-color-text-secondary); min-width: 0; }
 .settings-fields small { line-height: 1.7; font-weight: 400; color: var(--z-color-text-tertiary); }

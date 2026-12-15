@@ -8,7 +8,7 @@ import { ZSelect } from '@codex-proxy/ui/select'
 import { ZInput } from '@codex-proxy/ui/input'
 import { ZSwitch } from '@codex-proxy/ui/switch'
 import { api } from '../api'
-import { defaultAutomation } from '../types'
+import { defaultAutomation, schedulingPolicy } from '../types'
 import type { Account, AccountGroup, EmailCodePolicy } from '../types'
 import { planKey, planLabel, statusText } from '../format'
 const props = defineProps<{ enabled: boolean; accounts: Account[] }>()
@@ -16,7 +16,14 @@ const emit = defineEmits<{ saved: [] }>()
 const config = ref(defaultAutomation()), groups = ref<AccountGroup[]>([])
 const ready = ref(false), loading = ref(true), saving = ref(false), error = ref(''), saved = ref(false)
 const emailCodePolicy = ref<EmailCodePolicy>('wait')
-const enableAfterReauth = ref(false)
+const scheduling = ref(schedulingPolicy())
+const schedulingOptions = [
+  { key: 'enableAfterReauth', label: '普通停用账号', hint: '原工作区重新授权成功后启用，已启用的账号保持原状态' },
+  { key: 'enableAfterLogoutReauth', label: '此前已退出登录', hint: '通过插件退出所有登录后，手动重新授权成功时启用，不会自动重新登录' },
+  { key: 'enableAfterReviewReauth', label: '历史待核对账号', hint: '上次结果不明、任务中断或自动重试已停止，本次重新授权核验通过后启用' },
+  { key: 'enableAfterFreeFallback', label: '退回 Free', hint: '原工作区失效后自动切回 Free 或手动确认退回 Free 时适用' },
+  { key: 'enableAfterWorkspaceChange', label: '强制更换工作区', hint: '手动选择其他工作区并确认替换后适用，选择当前工作区仍按原账号状态处理' },
+] as const
 const interval = ref('15'), cooldown = ref('1440'), retries = ref('0')
 const statuses = ['error', 'normal', 'quota_paused', 'quota_exhausted', 'rate_limited'].map(value => ({ value, label: statusText({ status: value, enabled: true } as Account) }))
 const plans = computed(() => [...new Set(['free', 'plus', 'pro', 'team', 'business', 'unknown', ...props.accounts.map(a => planKey(a.planType)), ...config.value.plans])])
@@ -30,7 +37,7 @@ async function load() {
   try {
     const [state, options] = await Promise.all([api.jobs(), api.options()])
     emailCodePolicy.value = state.emailCodePolicy
-    enableAfterReauth.value = state.enableAfterReauth
+    scheduling.value = schedulingPolicy(state)
     config.value = state.automation || defaultAutomation(); groups.value = options.groups
     interval.value = String(config.value.intervalMinutes); cooldown.value = String(config.value.cooldownMinutes); retries.value = String(config.value.retryCount); ready.value = true
   } catch (e) { error.value = (e as Error).message }
@@ -45,9 +52,9 @@ async function save() {
   if (!c.statuses.length || !c.allGroups && !c.groupIds.length && !c.includeUngrouped || !c.allPlans && !c.plans.length) { error.value = '请至少选择一种状态、一个分组范围和一种订阅'; return }
   saving.value = true
   try {
-    const result = await api.setConfig(props.enabled, { ...c, intervalMinutes: minutes, cooldownMinutes, retryCount }, { emailCodePolicy: emailCodePolicy.value, enableAfterReauth: enableAfterReauth.value })
+    const result = await api.setConfig(props.enabled, { ...c, intervalMinutes: minutes, cooldownMinutes, retryCount }, { emailCodePolicy: emailCodePolicy.value, ...scheduling.value })
     if (result.automation) config.value = result.automation
-    enableAfterReauth.value = result.enableAfterReauth
+    scheduling.value = schedulingPolicy(result)
     saved.value = true
     emit('saved')
   }
@@ -65,10 +72,14 @@ onMounted(load)
     <form v-if="!loading" @submit.prevent="save">
       <fieldset :disabled="saving || !ready" class="settings-fields">
         <ZCard as="div" class="settings-card" title="重新授权后启用账号">
-          <div class="settings-fields">
-            <ZSwitch v-model="enableAfterReauth" label="成功后启用调度" aria-describedby="enable-after-reauth-help" @change="saved = false" />
-            <p id="enable-after-reauth-help" class="muted">默认关闭，保留账号原来的启用或停用状态，开启后，手动或自动重新授权成功且验明是原账号时启用调度，退回 Free、强制换工作区或需人工核对的停用账号不会自动启用，此设置不改变自动扫描范围</p>
+          <p class="muted">分别选择哪些账号在授权写回并核验成功后启用调度，保存后对新任务生效</p>
+          <div class="scheduling-options">
+            <div v-for="option in schedulingOptions" :key="option.key" class="scheduling-option">
+              <ZSwitch v-model="scheduling[option.key]" :label="option.label" :aria-describedby="option.key + '-help'" @change="saved = false" />
+              <p :id="option.key + '-help'" class="muted">{{ option.hint }}</p>
+            </div>
           </div>
+          <p class="muted">退回 Free 或强制更换工作区时，写回前先停止调度，成功后只按对应开关处理，本次结果未确认时不会启用</p>
         </ZCard>
         <ZCard as="div" class="settings-card" title="重新授权邮箱验证码">
           <label class="field-label">要求邮箱验证码时<ZSelect v-model="emailCodePolicy" :options="[{ value: 'wait', label: '等待手动输入验证码' }, { value: 'stop', label: '直接停止任务' }]" aria-label="重新授权邮箱验证码处理方式" /></label>

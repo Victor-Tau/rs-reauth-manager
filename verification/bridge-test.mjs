@@ -48,7 +48,8 @@ try {
   assert.deepEqual(await api.accounts(), { accounts: [] }); assert.deepEqual(calls.at(-1), { method: 'GET', path: 'api/accounts' }); check('Public bridge GET has no JSON declaration or body, MIME normalization matches workbench')
   handler = () => json({ jobs: [] })
   handler = () => json({ enabled: false })
-  assert.deepEqual(await api.setConfig(false), { enabled: false, emailCodePolicy: 'wait', enableAfterReauth: false })
+  const defaults = { enableAfterReauth: false, enableAfterLogoutReauth: false, enableAfterReviewReauth: false, enableAfterFreeFallback: false, enableAfterWorkspaceChange: false }
+  assert.deepEqual(await api.setConfig(false), { enabled: false, emailCodePolicy: 'wait', ...defaults })
   assert.equal(calls.at(-1).path, 'api/config'); assert.deepEqual(JSON.parse(calls.at(-1).body), { enabled: false })
   handler = () => json({ enabled: 'false' })
   await assert.rejects(api.setConfig(false), /开关状态无效/)
@@ -59,18 +60,20 @@ try {
   await assert.rejects(api.setConfig(true), /验证码处理配置无效/)
 
   handler = () => json({ jobs: [], enabled: false, emailCodePolicy: 'wait' })
-  assert.deepEqual(await api.jobs(), { jobs: [], blockedAccountIds: [], enabled: false, emailCodePolicy: 'wait', enableAfterReauth: false })
+  assert.deepEqual(await api.jobs(), { jobs: [], blockedAccountIds: [], enabled: false, emailCodePolicy: 'wait', ...defaults })
   check('Plugin switch saves through the management bridge and validates persisted state')
-  for (const enabled of [true, false]) {
-    handler = () => json({ enabled: true, enableAfterReauth: enabled })
-    assert.equal((await api.setConfig(true, undefined, { enableAfterReauth: enabled })).enableAfterReauth, enabled)
-    assert.deepEqual(JSON.parse(calls.at(-1).body), { enabled: true, enableAfterReauth: enabled })
-    handler = () => json({ jobs: [], enableAfterReauth: enabled })
-    assert.equal((await api.jobs()).enableAfterReauth, enabled)
+  for (const key of Object.keys(defaults)) {
+    for (const enabled of [true, false]) {
+      handler = () => json({ enabled: true, [key]: enabled })
+      assert.equal((await api.setConfig(true, undefined, { [key]: enabled }))[key], enabled)
+      assert.deepEqual(JSON.parse(calls.at(-1).body), { enabled: true, [key]: enabled })
+      handler = () => json({ jobs: [], [key]: enabled })
+      assert.equal((await api.jobs())[key], enabled)
+    }
+    handler = () => json({ enabled: true, jobs: [], [key]: 'false' })
+    await assert.rejects(api.setConfig(true), /重新授权后启用账号配置无效/)
+    await assert.rejects(api.jobs(), /重新授权后启用账号配置无效/)
   }
-  handler = () => json({ enabled: true, jobs: [], enableAfterReauth: 'false' })
-  await assert.rejects(api.setConfig(true), /重新授权后启用账号配置无效/)
-  await assert.rejects(api.jobs(), /重新授权后启用账号配置无效/)
   check('Reauth scheduling is persisted separately from automation, preserves a false update and rejects invalid response values')
   handler = () => json({ jobs: [] })
   await api.importBatch('batch-request', [])

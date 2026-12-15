@@ -178,7 +178,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
       <template #footer><ZButton :disabled="busy" @click="showLogout = false">取消</ZButton><ZButton type="danger" :loading="busy" :disabled="!enabled || busy" @click="submitLogout">确认退出并停止调度</ZButton></template>
     </ZDialog>
     <ZDialog v-model="showConfirm" title="确认重新授权" width="32rem" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
-      <p>重新登录以下 {{ targets.length }} 个账号，新授权将写回原账号</p><ul class="targets"><li v-for="a in targets" :key="a.id">{{ a.email || a.name }}<span v-if="!a.enabled">已停用</span></li></ul><ul class="hints muted"><li>保留分组和账号代理，成功后是否启用调度由参数配置决定</li><li>确认原工作区失效时，切回同一用户的 Free 并停止调度</li><li>密码、2FA 密钥和 RT 不在页面展示</li></ul><p v-if="error" class="danger">{{ error }}</p>
+      <p>重新登录以下 {{ targets.length }} 个账号，新授权将写回原账号</p><ul class="targets"><li v-for="a in targets" :key="a.id">{{ a.email || a.name }}<span v-if="!a.enabled">已停用</span></li></ul><ul class="hints muted"><li>保留分组和账号代理，成功后是否启用调度由参数配置决定</li><li>切回同一用户的 Free 前会停止调度，成功后按“退回 Free”开关处理</li><li>密码、2FA 密钥和 RT 不在页面展示</li></ul><p v-if="error" class="danger">{{ error }}</p>
       <template #footer><ZButton :disabled="busy" @click="showConfirm = false">取消</ZButton><ZButton type="primary" :loading="busy" :disabled="!enabled" @click="submit"><template #icon><KeyRound :size="16" /></template>确认重新授权</ZButton></template>
     </ZDialog>
     <ZDialog v-model="showForce" title="选择登录工作区" width="34rem" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
@@ -186,21 +186,21 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
       <ZSelect v-model="forceWorkspace" :disabled="busy" :options="(forceSource?.workspaceChoices || []).map(w => ({ value: w.id, label: (w.name ? `${w.name}（${w.id}）` : w.id) + (w.id === forceTarget?.workspaceId ? ' · 当前工作区' : '') }))" aria-label="目标工作区" />
       <p v-if="selectsOriginalWorkspace">将重新登录当前工作区，成功后是否启用调度由参数配置决定</p>
       <template v-else-if="forceWorkspace">
-        <Notice tone="danger">将重新登录所选工作区，用新授权替换原账号的工作区及套餐，并在写回前停止调度</Notice>
-        <ZCheckbox v-model="forceConfirmed" class="force-confirm" :disabled="busy" label="我确认替换原授权并停止该账号调度" />
+        <Notice tone="danger">将重新登录所选工作区，用新授权替换原账号的工作区及套餐，并在写回前停止调度，核验成功后按“强制更换工作区”开关处理</Notice>
+        <ZCheckbox v-model="forceConfirmed" class="force-confirm" :disabled="busy" label="我确认先停止调度，再替换原授权" />
       </template>
       <p v-if="error" class="danger" role="alert">{{ error }}</p>
       <template #footer>
         <ZButton :disabled="busy" @click="showForce = false">取消</ZButton>
         <ZButton :disabled="!enabled || busy || !forceTarget" @click="forceTarget && detectWorkspaces(forceTarget)">重新检测</ZButton>
-        <ZButton :type="forceWorkspace && !selectsOriginalWorkspace ? 'danger' : 'primary'" :loading="busy" :disabled="!enabled || busy || !forceWorkspace || (!selectsOriginalWorkspace && !forceConfirmed)" @click="submitForce">{{ forceWorkspace && !selectsOriginalWorkspace ? '确认替换并停止调度' : '确认登录' }}</ZButton>
+        <ZButton :type="forceWorkspace && !selectsOriginalWorkspace ? 'danger' : 'primary'" :loading="busy" :disabled="!enabled || busy || !forceWorkspace || (!selectsOriginalWorkspace && !forceConfirmed)" @click="submitForce">{{ forceWorkspace && !selectsOriginalWorkspace ? '确认替换工作区' : '确认登录' }}</ZButton>
       </template>
     </ZDialog>
     <ZDialog v-model="showFreeFallback" type="warning" title="退回同一用户 Free" width="34rem" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
       <p class="dialog-target">{{ freeTarget?.email || freeTarget?.name }}</p>
-      <Notice tone="warning">上游没有返回任何候选工作区，确认后会重新获取同一用户的 Free 授权，写回原账号并停止该账号调度</Notice>
+      <Notice tone="warning">上游没有返回任何候选工作区，确认后会重新获取同一用户的 Free 授权，写回前停止调度，核验成功后按“退回 Free”开关处理</Notice>
       <p class="muted">仍需验证邮箱、用户身份、Free 套餐、凭据版本和账号空闲状态，保留分组、代理、备注及其他配置，不显示 RT</p>
-      <ZCheckbox v-model="freeConfirmed" class="force-confirm" :disabled="busy" label="我确认退回同一用户的 Free，替换原授权并停止该账号调度" />
+      <ZCheckbox v-model="freeConfirmed" class="force-confirm" :disabled="busy" label="我确认先停止调度，再退回同一用户的 Free" />
       <p v-if="error" class="danger" role="alert">{{ error }}</p>
       <template #footer><ZButton :disabled="busy" @click="showFreeFallback = false">取消</ZButton><ZButton type="warning" :loading="busy" :disabled="!enabled || busy || !freeConfirmed" @click="submitFreeFallback">确认退回 Free</ZButton></template>
     </ZDialog>

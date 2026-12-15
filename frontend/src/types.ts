@@ -6,6 +6,17 @@ declare global { interface Window { codexProxyPlugin?: Bridge } }
 
 export type EmailCodePolicy = 'wait' | 'stop'
 
+export const schedulingKeys = [
+  'enableAfterReauth', 'enableAfterLogoutReauth', 'enableAfterReviewReauth',
+  'enableAfterFreeFallback', 'enableAfterWorkspaceChange',
+] as const
+export type SchedulingPolicy = Record<typeof schedulingKeys[number], boolean>
+export function schedulingPolicy(source?: SchedulingPolicy): SchedulingPolicy {
+  const policy = {} as SchedulingPolicy
+  for (const key of schedulingKeys) policy[key] = source?.[key] ?? false
+  return policy
+}
+
 export interface AutomationConfig {
   enabled: boolean; intervalMinutes: number; cooldownMinutes: number; retryCount: number
   allGroups: boolean; groupIds: string[]; includeUngrouped: boolean

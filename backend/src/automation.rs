@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const BLOCKED: u64 = 9_007_199_254_740_991;
+// 沿用旧版时间戳格式，单独记录已确认退出，历史任务被裁剪后仍阻止后台重登
+const LOGGED_OUT: u64 = BLOCKED - 1;
 
 // 旧版本的时间戳和人工核对标记保持原格式，旧网络重试记录默认未使用版本冲突重试
 #[derive(Clone, Serialize, Deserialize)]
@@ -24,6 +26,15 @@ pub enum Attempt {
 }
 impl Attempt {
     pub const BLOCK: Self = Self::Stamp(BLOCKED);
+    pub const LOGGED_OUT: Self = Self::Stamp(LOGGED_OUT);
+
+    pub fn logged_out(&self) -> bool {
+        matches!(self, Self::Stamp(LOGGED_OUT))
+    }
+
+    pub fn legacy_block(&self) -> bool {
+        matches!(self, Self::Stamp(BLOCKED))
+    }
 
     fn failures(&self) -> u8 {
         match self {
@@ -43,7 +54,7 @@ impl Attempt {
     }
 
     pub fn blocked(&self, config: &Automation) -> bool {
-        matches!(self, Self::Stamp(BLOCKED)) || self.failures() > config.retry_count
+        self.logged_out() || self.legacy_block() || self.failures() > config.retry_count
     }
 
     fn ready(&self, time: u64, config: &Automation) -> bool {

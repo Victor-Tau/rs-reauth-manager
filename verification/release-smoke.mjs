@@ -126,6 +126,17 @@ try {
   await configCall('POST', 'api/config', { enabled: false })
   assert.equal(JSON.parse((await configCall('GET', 'api/jobs')).payload).emailCodePolicy, 'stop')
   await configCall('POST', 'api/config', { enabled: true, emailCodePolicy: 'wait' })
+  const schedulingKeys = ['enableAfterReauth', 'enableAfterLogoutReauth', 'enableAfterReviewReauth', 'enableAfterFreeFallback', 'enableAfterWorkspaceChange']
+  const readScheduling = async () => {
+    const data = JSON.parse((await configCall('GET', 'api/jobs')).payload)
+    return schedulingKeys.map(key => data[key])
+  }
+  assert.deepEqual(await readScheduling(), schedulingKeys.map(() => false))
+  for (const active of [...schedulingKeys, null]) {
+    const flags = Object.fromEntries(schedulingKeys.map(key => [key, key === active]))
+    assert.equal((await configCall('POST', 'api/config', { enabled: true, ...flags })).result.status, 200)
+    assert.deepEqual(await readScheduling(), Object.values(flags))
+  }
   const probe = () => call('management.handle', { method: 'POST', path: 'api/runtime-check', query: '', content_type: 'application/json', headers: [] }, Buffer.from('{}'), 'management')
   const first = await probe()
   assert.equal(first.result.status, 200, first.payload.toString())

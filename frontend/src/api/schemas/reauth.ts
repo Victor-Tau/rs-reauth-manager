@@ -1,4 +1,5 @@
 import type { Account, Job, EmailCodePolicy, AutomationConfig, Options, EmailChangeRecord } from '../../types'
+import { schedulingKeys, schedulingPolicy, type SchedulingPolicy } from '../../types'
 import { isRecord } from '../request'
 
 function parseEmailCodePolicy(value: unknown): EmailCodePolicy {
@@ -7,15 +8,20 @@ function parseEmailCodePolicy(value: unknown): EmailCodePolicy {
   return value
 }
 
-function parseEnableAfterReauth(value: unknown): boolean {
-  if (value === undefined) return false
-  if (typeof value !== 'boolean') throw new Error('重新授权后启用账号配置无效')
-  return value
+function parseScheduling(value: Record<string, unknown>): SchedulingPolicy {
+  const policy = schedulingPolicy()
+  for (const key of schedulingKeys) {
+    const flag = value[key]
+    if (flag === undefined) continue
+    if (typeof flag !== 'boolean') throw new Error('重新授权后启用账号配置无效')
+    policy[key] = flag
+  }
+  return policy
 }
 
-export function parseConfig(value: unknown): { enabled: boolean; automation?: AutomationConfig; emailCodePolicy: EmailCodePolicy; enableAfterReauth: boolean } {
+export function parseConfig(value: unknown): { enabled: boolean; automation?: AutomationConfig; emailCodePolicy: EmailCodePolicy } & SchedulingPolicy {
   if (!isRecord(value) || typeof value.enabled !== 'boolean') throw new Error('插件开关状态无效')
-  return { emailCodePolicy: parseEmailCodePolicy(value.emailCodePolicy), enableAfterReauth: parseEnableAfterReauth(value.enableAfterReauth), enabled: value.enabled, ...(value.automation === undefined ? {} : { automation: parseAutomation(value.automation) }) }
+  return { emailCodePolicy: parseEmailCodePolicy(value.emailCodePolicy), ...parseScheduling(value), enabled: value.enabled, ...(value.automation === undefined ? {} : { automation: parseAutomation(value.automation) }) }
 }
 
 const nullableString = (value: unknown) => value === null || typeof value === 'string'
@@ -46,13 +52,13 @@ export function parseAccounts(value: unknown): { accounts: Account[] } {
     throw new Error('插件账号列表格式无效')
   return { accounts: value.accounts }
 }
-export function parseJobs(value: unknown): { jobs: Job[]; blockedAccountIds: string[]; enabled?: boolean; automation?: AutomationConfig; emailCodePolicy: EmailCodePolicy; enableAfterReauth: boolean } {
+export function parseJobs(value: unknown): { jobs: Job[]; blockedAccountIds: string[]; enabled?: boolean; automation?: AutomationConfig; emailCodePolicy: EmailCodePolicy } & SchedulingPolicy {
   if (!isRecord(value) || !Array.isArray(value.jobs) || !value.jobs.every(job))
     throw new Error('插件任务列表格式无效')
   if (value.enabled !== undefined && typeof value.enabled !== 'boolean') throw new Error('插件开关状态无效')
   const blockedAccountIds = value.blockedAccountIds === undefined ? [] : value.blockedAccountIds
   if (!Array.isArray(blockedAccountIds) || !blockedAccountIds.every(id => typeof id === 'string')) throw new Error('自动授权阻止列表格式无效')
-  return { emailCodePolicy: parseEmailCodePolicy(value.emailCodePolicy), enableAfterReauth: parseEnableAfterReauth(value.enableAfterReauth), jobs: value.jobs, blockedAccountIds, ...(value.enabled === undefined ? {} : { enabled: value.enabled }), ...(value.automation === undefined ? {} : { automation: parseAutomation(value.automation) }) }
+  return { emailCodePolicy: parseEmailCodePolicy(value.emailCodePolicy), ...parseScheduling(value), jobs: value.jobs, blockedAccountIds, ...(value.enabled === undefined ? {} : { enabled: value.enabled }), ...(value.automation === undefined ? {} : { automation: parseAutomation(value.automation) }) }
 }
 export function parseTick(value: unknown): { ok: true } {
   if (!isRecord(value) || value.ok !== true) throw new Error('插件任务推进结果无效')

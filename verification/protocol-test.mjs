@@ -216,7 +216,7 @@ async function callback(meta, payload) {
       assert.equal(meta.params.method, 'POST'); assert.deepEqual(Object.keys(data).sort(), ['callbackUrl', 'flowId', 'provider']); completes.push(structuredClone(data)); const a = accounts.find(a => `flow_${a.id}` === data.flowId)
       assert.ok(a); a.status = 'normal'; a.accessTokenExpiresAt = '2026-10-24T00:00:00Z'; dataReply = { accountId: a.id }; status = 201
       if (failComplete || a.id === 'activate_failed') { status = 502; code = 50201; dataReply = null }
-      else if ((a.id.startsWith('activate_') && a.id !== 'activate_no_revision') || a.id === 'logout_good') revisions.set(a.id, revisions.get(a.id) + 1)
+      else if ((a.id.startsWith('activate_') && a.id !== 'activate_no_revision') || a.id.startsWith('logout_')) revisions.set(a.id, revisions.get(a.id) + 1)
       if (a.id === 'activate_busy') a.capacity.usedSlots = 1
     } else throw new Error(`Unexpected route ${url.pathname}`)
     const handle = randomUUID(); handles.set(handle, Buffer.from(JSON.stringify({ code, message: code === 200 ? 'ok' : 'secret-code fixture-password', data: dataReply })))
@@ -883,7 +883,7 @@ try {
   const loggedOut = accounts.find(a => a.id === 'logout_good'); assert.equal(loggedOut.enabled, false)
   for (const key of ['notes', 'groups', 'weight', 'concurrencyLimit', 'name', 'accountId', 'outboundProxyEndpoint']) assert.deepEqual(loggedOut[key], logoutBefore[key])
   assert.equal(starts.length, logoutStartCount); assert.equal(completes.length, logoutCompleteCount); assert.equal(saves.length, logoutSaveCount)
-  assert.equal(records.get('queue').value.auto_attempts.logout_good, 9007199254740991)
+  assert.equal(records.get('queue').value.auto_attempts.logout_good, 9007199254740990)
   check('Logout uses stored credentials without notes or OAuth login, disables scheduling, preserves settings and deduplicates requests across action types')
   for (const [id, expected] of [['logout_rejected', 'failed'], ['logout_uncertain', 'review']]) {
     await logoutRequest([id]); const done = await finish(id); assert.equal(done.status, expected); assert.equal(accounts.find(a => a.id === id).enabled, false)
@@ -912,7 +912,7 @@ try {
   const beforeLogoutAuto = starts.length; records.get('queue').value.last_scan_at = 0; await tick()
   assert.equal(job('logout_good').kind, 'logout'); assert.equal(starts.length, beforeLogoutAuto)
   await request('config', { enabled: true, automation: { ...logoutAutoConfig, enabled: false } })
-  await stop(); await start(); assert.equal(records.get('queue').value.auto_attempts.logout_good, 9007199254740991)
+  await stop(); await start(); assert.equal(records.get('queue').value.auto_attempts.logout_good, 9007199254740990)
   check('Logout intent blocks automatic relogin, including disabled-account scans and plugin restart')
 
   assert.deepEqual((await request('email-settings')).value, { emailSuffix: '' })
@@ -1091,6 +1091,94 @@ try {
   assert.equal(accounts.find(a => a.id === importResult.accountId).enabled, false)
   assert.equal(enables.length, 4)
   check('Enabling reauth scheduling never overrides the account import setting')
+
+  const options = ['enableAfterLogoutReauth', 'enableAfterReviewReauth', 'enableAfterFreeFallback', 'enableAfterWorkspaceChange']
+  const initial = (await request('jobs')).value
+  for (const option of options) {
+    assert.equal(initial[option], false)
+    assert.equal((await request('config', { enabled: true, [option]: 'true' })).status, 400)
+  }
+  const policy = async key => {
+    const flags = Object.fromEntries(['enableAfterReauth', ...options].map(name => [name, name === key]))
+    const saved = await request('config', { enabled: true, ...flags })
+    assert.equal(saved.status, 200)
+    for (const [name, value] of Object.entries(flags)) assert.equal(saved.value[name], value)
+  }
+  await policy('enableAfterLogoutReauth')
+  const trimmed = proxyAccount('activate_trimmed_logout')
+  await logoutRequest([trimmed.id]); assert.equal((await finish(trimmed.id)).step, 'logged_out')
+  queueState().jobs = queueState().jobs.filter(j => j.accountId !== trimmed.id)
+  // Simulate the shared v0.14.35 block with and without a retained logout result.
+  queueState().auto_attempts[directLogout.id] = Number.MAX_SAFE_INTEGER
+  const unknownHold = paused('activate_unknown_hold')
+  queueState().auto_attempts[unknownHold.id] = Number.MAX_SAFE_INTEGER
+  await stop(); await start()
+  const partialUpdate = (await request('config', { enabled: true })).value
+  assert.equal(partialUpdate.enableAfterLogoutReauth, true)
+  assert.equal(partialUpdate.enableAfterReauth, false)
+  const held = (await request('jobs')).value.blockedAccountIds
+  assert.ok(held.includes(trimmed.id) && held.includes(directLogout.id))
+  directLogout.notes = make(directLogout.id).notes
+  const untouched = paused('activate_normal_off')
+  await submit([trimmed.id, directLogout.id, unknownHold.id, untouched.id])
+  for (const a of [trimmed, directLogout]) {
+    assert.match((await finish(a.id)).message, /已启用调度/)
+    assert.equal(a.enabled, true)
+  }
+  for (const a of [unknownHold, untouched]) {
+    assert.equal((await finish(a.id)).status, 'success')
+    assert.equal(a.enabled, false)
+  }
+  check('Logout-only scheduling handles legacy logout records and trimmed new history without enabling ordinary or unknown holds')
+
+  await policy('enableAfterReviewReauth')
+  const reviewAccount = accounts.find(a => a.id === 'logout_uncertain')
+  reviewAccount.notes = make(reviewAccount.id).notes
+  const guarded = paused('activate_guarded')
+  failComplete = true
+  await submit([guarded.id]); assert.equal((await finish(guarded.id)).status, 'review')
+  assert.equal(guarded.enabled, false)
+  failComplete = false
+  await submit([reviewAccount.id, guarded.id])
+  for (const a of [reviewAccount, guarded]) {
+    assert.match((await finish(a.id)).message, /已启用调度/)
+    assert.equal(a.enabled, true)
+  }
+  check('Review opt-in only enables after a new verified writeback, never during an uncertain attempt')
+
+  await policy('enableAfterFreeFallback')
+  const freeAuto = fallbackAccount('fb_auto_on')
+  await submit([freeAuto.id]); assert.equal((await finish(freeAuto.id)).step, 'free')
+  assert.equal(freeAuto.enabled, true)
+  const freeManual = fallbackAccount('free_fallback_no_candidates_on')
+  await submit([freeManual.id]); assert.equal((await finish(freeManual.id)).status, 'failed')
+  assert.equal((await request('free-fallback', { sourceRequestId: job(freeManual.id).requestId, requestId: randomUUID(), confirmation: 'fallback_free_and_disable' })).status, 200)
+  assert.match((await finish(freeManual.id)).message, /已启用调度/)
+  assert.equal(freeManual.enabled, true)
+  const changeWorkspace = async id => {
+    const a = fallbackAccount(id)
+    await submit([id]); assert.equal((await finish(id)).status, 'failed')
+    assert.equal((await request('force-submit', { sourceRequestId: job(id).requestId, workspaceId: 'alternate-workspace', requestId: randomUUID(), confirmation: 'replace_workspace_and_disable' })).status, 200)
+    assert.equal((await finish(id)).status, 'success')
+    return a
+  }
+  assert.equal((await changeWorkspace('force_only_free')).enabled, false)
+  check('Free-only scheduling covers automatic and confirmed fallback while workspace replacement stays disabled')
+
+  await policy('enableAfterWorkspaceChange')
+  assert.equal((await changeWorkspace('force_policy_on')).enabled, true)
+  const freeOff = fallbackAccount('fb_only_workspace')
+  await submit([freeOff.id]); assert.equal((await finish(freeOff.id)).step, 'free')
+  assert.equal(freeOff.enabled, false)
+  const midflight = fallbackAccount('fb_midflight')
+  await policy('enableAfterFreeFallback')
+  await submit([midflight.id]); await tick()
+  assert.equal(job(midflight.id).status, 'running')
+  await request('config', { enabled: true, enableAfterFreeFallback: false })
+  assert.equal((await finish(midflight.id)).step, 'free')
+  assert.equal(midflight.enabled, false)
+  check('Workspace-only scheduling is independent and disabling fallback during a job prevents enabling')
+
 
   await stop(); assert.equal(errors, ''); console.log(`Verified ${passed} protocol scenarios`)
 } catch (error) { child?.kill(); console.error(error); process.exitCode = 1 }

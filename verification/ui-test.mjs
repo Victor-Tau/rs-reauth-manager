@@ -21,7 +21,8 @@ try {
     page.on('pageerror', e => errors.push(e.message))
     await page.addInitScript(tokens => {
       document.addEventListener('DOMContentLoaded', () => { for (const [key, value] of Object.entries(tokens)) document.documentElement.style.setProperty(key, value) })
-      let enabled = true, jobs = [], enableAfterReauth = false
+      let enabled = true, jobs = []
+      const scheduling = { enableAfterReauth: false, enableAfterLogoutReauth: false, enableAfterReviewReauth: false, enableAfterFreeFallback: false, enableAfterWorkspaceChange: false }
       const emailRecords = [], emailSecrets = new Map()
       window.__emailRecords = emailRecords
       let emailSuffix = ''
@@ -34,7 +35,7 @@ try {
         const data = input.body ? JSON.parse(input.body) : {}
         let result
         if (input.path === 'api/accounts') result = { accounts }
-        else if (input.path === 'api/jobs') result = { jobs, enabled, automation, enableAfterReauth }
+        else if (input.path === 'api/jobs') result = { jobs, enabled, automation, ...scheduling }
         else if (input.path === 'api/email-changes') result = { records: emailRecords }
         else if (input.path === 'api/email-settings') {
           if (input.method === 'POST') emailSuffix = data.emailSuffix
@@ -59,9 +60,9 @@ try {
           if (window.__failConfig) throw new Error('保存开关失败')
           enabled = data.enabled
           if (data.automation) automation = data.automation
-          if (typeof data.enableAfterReauth === 'boolean') enableAfterReauth = data.enableAfterReauth
+          for (const key of Object.keys(scheduling)) if (typeof data[key] === 'boolean') scheduling[key] = data[key]
           if (!enabled) for (const j of jobs) { j.status = 'cancelled'; j.finishedAt = 2 }
-          result = { enabled, automation, enableAfterReauth }
+          result = { enabled, automation, ...scheduling }
         }
         else if (input.path === 'api/logout') {
           jobs.push(...data.accountIds.map(id => ({ requestId: `${data.requestId}:${id}`, accountId: id, kind: 'logout', status: 'queued', step: 'queued', message: '', startedAt: null, finishedAt: null }))); result = { jobs }
@@ -193,26 +194,36 @@ try {
     await scope.getByRole('spinbutton', { name: '扫描间隔（分钟）', exact: true }).fill('30')
     await scope.getByLabel('同一账号冷却时间（分钟）', { exact: true }).fill('1')
     await scope.getByLabel('网络重试次数', { exact: true }).fill('2')
-    const enableAfterReauth = scope.getByRole('switch', { name: '成功后启用调度', exact: true })
+    const rules = {
+      enableAfterReauth: '普通停用账号', enableAfterLogoutReauth: '此前已退出登录',
+      enableAfterReviewReauth: '历史待核对账号', enableAfterFreeFallback: '退回 Free',
+      enableAfterWorkspaceChange: '强制更换工作区'
+    }
+    const ruleSwitch = key => scope.getByRole('switch', { name: rules[key], exact: true })
     const saveConfig = scope.getByRole('button', { name: '保存配置', exact: true })
-    assert.equal(await enableAfterReauth.isChecked(), false)
-    await enableAfterReauth.press('Space')
-    assert.equal(await enableAfterReauth.isChecked(), true)
-    await scope.getByRole('button', { name: '保存配置', exact: true }).click()
-    await scope.getByText('配置已保存', { exact: true }).waitFor()
-    const savedSettings = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/config').at(-1).body))
-    assert.equal(savedSettings.enableAfterReauth, true)
+    const saveRules = async selected => {
+      await saveConfig.click()
+      await scope.getByText('配置已保存', { exact: true }).waitFor()
+      const saved = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/config').at(-1).body))
+      for (const key of Object.keys(rules)) assert.equal(saved[key], selected.includes(key))
+      return saved
+    }
+    for (const key of Object.keys(rules)) assert.equal(await ruleSwitch(key).isChecked(), false)
+    await ruleSwitch('enableAfterLogoutReauth').press('Space')
+    const savedSettings = await saveRules(['enableAfterLogoutReauth'])
+    assert.ok(await child.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1))
     const savedConfig = savedSettings.automation
     assert.deepEqual(savedConfig, { enabled: true, intervalMinutes: 30, cooldownMinutes: 1, retryCount: 2, allGroups: false, groupIds: ['g1'], includeUngrouped: false, statuses: ['error'], allPlans: false, plans: ['free'], enabledOnly: true })
+    await child.evaluate(() => window.scrollTo(0, 0))
     await page.screenshot({ path: resolve(root, `.cache/reauth-ui/config-${width}.png`), fullPage: true })
     await scope.getByRole('button', { name: '账号重新授权', exact: true }).click()
     await scope.getByRole('button', { name: '参数配置', exact: true }).click()
-    await enableAfterReauth.waitFor()
-    assert.equal(await enableAfterReauth.isChecked(), true)
-    await enableAfterReauth.press('Space')
-    await saveConfig.click()
-    await scope.getByText('配置已保存', { exact: true }).waitFor()
-    assert.equal(await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/config').at(-1).body).enableAfterReauth), false)
+    await ruleSwitch('enableAfterLogoutReauth').waitFor()
+    for (const key of Object.keys(rules)) {
+      assert.equal(await ruleSwitch(key).isChecked(), key === 'enableAfterLogoutReauth')
+      await ruleSwitch(key).press('Space')
+    }
+    await saveRules(Object.keys(rules).filter(key => key !== 'enableAfterLogoutReauth'))
     console.log(`PASS group filters, logout confirmation and reauth scheduling configuration at ${width}px`)
     await verifyImport(page, scope, child, width, errors)
     await scope.getByRole('button', { name: '账户邮箱换绑', exact: true }).click()

@@ -55,7 +55,7 @@ if data.get("mode") == "logout":
 if data["email"].startswith("manual-import"):
     assert data["proxy"] == "http://fixture:pass@127.0.0.1:21001"
 else:
-    assert data["proxy"] == ("" if data["email"].startswith(("direct_", "import-direct")) else "cpr")
+    assert data["proxy"] == ("" if data["email"].startswith(("direct_", "import-direct", "logout_direct")) else "cpr")
 assert "----" in data["notes"]
 assert data["email"] in data["notes"]
 assert data["authorizationUrl"].startswith("https://chatgpt.com/codex/desktop-auth?")
