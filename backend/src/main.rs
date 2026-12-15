@@ -118,6 +118,8 @@ pub struct Queue {
     automation: automation::Automation,
     #[serde(default, rename = "emailCodePolicy")]
     email_code_policy: EmailCodePolicy,
+    #[serde(default, rename = "enableAfterReauth")]
+    enable_after_reauth: bool,
     #[serde(default)]
     last_scan_at: u64,
     #[serde(default)]
@@ -167,6 +169,7 @@ impl Default for Queue {
             enabled: true,
             automation: automation::Automation::default(),
             email_code_policy: EmailCodePolicy::default(),
+            enable_after_reauth: false,
             last_scan_at: 0,
             auto_attempts: Default::default(),
         }
@@ -223,6 +226,8 @@ struct Config {
     automation: Option<automation::Automation>,
     #[serde(rename = "emailCodePolicy")]
     email_code_policy: Option<EmailCodePolicy>,
+    #[serde(rename = "enableAfterReauth")]
+    enable_after_reauth: Option<bool>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -391,9 +396,97 @@ async fn detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
     }
     a["_credentialRevision"] = runtime["credential_revision"].clone();
     a["_credentialState"] = runtime["credential_state"].clone();
+    a["_accessTokenExpiresAtMs"] = runtime["access_token_expires_at_ms"].clone();
     a["_proxyBinding"] = proxies::binding(host, &a).await?;
     Ok(a)
 }
+#[derive(Clone, Copy)]
+enum ReauthScheduling {
+    Preserve,
+    Protected,
+    Enable { previous_revision: Option<u64> },
+}
+
+async fn finish_regular_reauth(
+    host: &HostClient,
+    job: &mut Job,
+    verified: &Value,
+    scheduling: ReauthScheduling,
+    message: &str,
+) {
+    if verified["enabled"] != false {
+        job.finish("success", message);
+        return;
+    }
+    let previous_revision = match scheduling {
+        ReauthScheduling::Preserve => {
+            job.finish("success", message);
+            return;
+        }
+        ReauthScheduling::Protected => {
+            job.finish(
+                "success",
+                &format!("{message}，原停用状态保留，请核对后手动启用"),
+            );
+            return;
+        }
+        ReauthScheduling::Enable { previous_revision } => previous_revision,
+    };
+    let result = async {
+        let id = &job.account_id;
+        let revision = verified["_credentialRevision"]
+            .as_u64()
+            .filter(|revision| previous_revision.is_some_and(|previous| *revision > previous))
+            .ok_or_else(|| fault("未确认新凭据版本，未启用调度"))?;
+        let mut expected = settings(verified);
+        let before = detail(host, id)
+            .await
+            .map_err(|_| fault("启用前无法读取账号，未启用调度"))?;
+        if settings(&before) != expected
+            || before["_credentialRevision"] != revision
+            || before["_credentialState"] != "ready"
+            || before["hasRefreshToken"] != true
+            || before["_accessTokenExpiresAtMs"]
+                .as_u64()
+                .is_none_or(|expires| expires <= now())
+            || before["status"] == "error"
+        {
+            return Err(fault("账号配置或凭据状态未通过启用校验，未启用调度"));
+        }
+        require_idle(&before)?;
+        // 只切换调度开关，不调用恢复接口或清除宿主的限额及冷却状态
+        admin(
+            host,
+            "POST",
+            "/api/admin/accounts/batch-update",
+            Some(json!({"accountIds":[id],"enabled":true})),
+        )
+        .await
+        .map_err(|_| fault("启用调度请求未确认"))?;
+        expected["enabled"] = json!(true);
+        let after = detail(host, id)
+            .await
+            .map_err(|_| fault("启用后无法读回账号"))?;
+        if settings(&after) != expected
+            || after["_credentialRevision"] != revision
+            || after["_credentialState"] != "ready"
+            || after["hasRefreshToken"] != true
+            || after["status"] == "error"
+        {
+            return Err(fault("启用后的账号配置或凭据状态未确认"));
+        }
+        Ok::<(), PluginFault>(())
+    }
+    .await;
+    match result {
+        Ok(()) => job.finish("success", &format!("{message}，已启用调度")),
+        Err(error) => job.finish(
+            "review",
+            &format!("{message}，{}，请人工核对账号，不会自动重试", error.message),
+        ),
+    }
+}
+
 async fn rows(host: &HostClient) -> Result<Value, PluginFault> {
     let mut rows = vec![];
     for page in 1..=100u16 {
@@ -508,7 +601,10 @@ impl Manager {
             return self.start_queued(host, queue, loaded.1).await;
         }
         if let Some(current) = self.worker.as_mut()
-            && queue.jobs.iter().any(|job| job.request_id == current.request_id && job.status == "running")
+            && queue
+                .jobs
+                .iter()
+                .any(|job| job.request_id == current.request_id && job.status == "running")
         {
             current.forward_requests(host, JOB_TIMEOUT_MS).await?;
         }
@@ -526,6 +622,30 @@ impl Manager {
                 .position(|j| j.request_id == current.request_id);
             let Some(position) = position else {
                 return Err(fault("任务状态发生冲突，已停止协议进程"));
+            };
+            let scheduling = {
+                let job = &queue.jobs[position];
+                if queue.enable_after_reauth
+                    && current.snapshot["enableAfterReauth"] == true
+                    && job.status == "running"
+                    && matches!(job.kind.as_str(), "" | "reauth")
+                    && job.force_workspace_id.is_none()
+                    && !job.free_fallback
+                {
+                    if queue
+                        .auto_attempts
+                        .get(&job.account_id)
+                        .is_some_and(|attempt| attempt.blocked(&queue.automation))
+                    {
+                        ReauthScheduling::Protected
+                    } else {
+                        ReauthScheduling::Enable {
+                            previous_revision: current.snapshot["credentialRevision"].as_u64(),
+                        }
+                    }
+                } else {
+                    ReauthScheduling::Preserve
+                }
             };
             let job = &mut queue.jobs[position];
             job.logs.extend(logs);
@@ -566,10 +686,19 @@ impl Manager {
                         let after=detail(host,&job.account_id).await?;
                         if settings(&after)!=current.snapshot["settings"]{return Err(fault("授权已提交，但账号配置校验不一致，请人工核对").into())}
                         if after["status"]=="error"||!after["hasRefreshToken"].as_bool().unwrap_or(false){return Err(fault("授权已提交，但账号状态尚未恢复，请人工核对").into())}
-                        Ok::<(),recovery::WriteError>(())
+                        Ok::<_,recovery::WriteError>(after)
                     }.await;
                     match result {
-                        Ok(()) => job.finish("success", "新授权已写回原账号，配置校验通过"),
+                        Ok(verified) => {
+                            finish_regular_reauth(
+                                host,
+                                job,
+                                &verified,
+                                scheduling,
+                                "新授权已写回原账号，配置校验通过",
+                            )
+                            .await
+                        }
                         Err(error) => automation::write_error(job, error, true),
                     }
                 } else if output["event"] == "free_fallback"
@@ -601,15 +730,19 @@ impl Manager {
                     }
                     match recovery::commit(host, &job.account_id, &current.snapshot, &output).await
                     {
-                        Ok(receipt_error) => {
+                        Ok((receipt_error, verified)) => {
                             if let Some(reason) = receipt_error {
                                 job.log(&format!("{reason}，已读回核实本次授权凭据"));
                             }
                             if original_workspace {
-                                job.finish(
-                                    "success",
+                                finish_regular_reauth(
+                                    host,
+                                    job,
+                                    &verified,
+                                    scheduling,
                                     "已核对令牌中的原用户和工作区，新授权已写回原账号",
-                                );
+                                )
+                                .await;
                             } else if forced {
                                 job.finish(
                                     "success",
@@ -690,9 +823,10 @@ impl Manager {
                     .insert(finished.account_id.clone(), automation::Attempt::BLOCK);
             }
             if matches!(finished.kind.as_str(), "" | "reauth") && finished.status == "success" {
-                queue
-                    .auto_attempts
-                    .insert(finished.account_id.clone(), automation::Attempt::Stamp(now()));
+                queue.auto_attempts.insert(
+                    finished.account_id.clone(),
+                    automation::Attempt::Stamp(now()),
+                );
             }
             if finished.kind == "import" {
                 let (mut latest, revision) = host::load(host).await?;
@@ -765,7 +899,7 @@ impl Manager {
                 let start=admin(host,"POST","/api/admin/accounts/oauth/start",Some(json!({"provider":"openai","name":a["name"],"accountId":a["id"]}))).await?;
                 let flow=start["flowId"].as_str().ok_or_else(||fault("RS 授权流程无效"))?.to_owned();
                 let input=json!({"mode":"reauth","emailCodePolicy":queue.email_code_policy,"notes":a["notes"],"email":a["email"],"authorizationUrl":start["authorizationUrl"],"accountId":a["accountId"],"userId":a["userId"],"forceWorkspaceId":job.force_workspace_id,"forceFree":job.free_fallback,"detectWorkspaces":job.kind == "workspace","requireOriginalWorkspace":job.selection_original_workspace_id.is_some() && job.force_workspace_id.is_none()});
-                self.runtime.start(input,proxy,flow,json!({"settings":settings(&a),"credentialRevision":a["_credentialRevision"]}),job.request_id.clone()).await
+                self.runtime.start(input,proxy,flow,json!({"settings":settings(&a),"credentialRevision":a["_credentialRevision"],"enableAfterReauth":queue.enable_after_reauth}),job.request_id.clone()).await
             }.await;
             match result {
                 Ok(worker) => self.worker = Some(worker),
@@ -812,12 +946,14 @@ async fn handle(
             "api/email-settings" => email_change::settings(&call.host, None).await,
             "api/jobs" => {
                 let queue = host::load(&call.host).await?.0;
-                let blocked: Vec<_> = queue.auto_attempts.iter()
+                let blocked: Vec<_> = queue
+                    .auto_attempts
+                    .iter()
                     .filter(|(_, attempt)| attempt.blocked(&queue.automation))
                     .map(|(id, _)| id)
                     .collect();
                 Ok(
-                    json!({"jobs":queue.jobs,"blockedAccountIds":blocked,"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy}),
+                    json!({"jobs":queue.jobs,"blockedAccountIds":blocked,"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy,"enableAfterReauth":queue.enable_after_reauth}),
                 )
             }
             _ => Err(fault("路由不存在")),
@@ -887,6 +1023,9 @@ async fn handle(
         if let Some(policy) = request.email_code_policy {
             queue.email_code_policy = policy;
         }
+        if let Some(enable) = request.enable_after_reauth {
+            queue.enable_after_reauth = enable;
+        }
         queue.enabled = request.enabled;
         if !queue.enabled {
             email_change::cancel(manager, &call.host).await?;
@@ -902,7 +1041,7 @@ async fn handle(
             manager.imports.clear();
         }
         return Ok(
-            json!({"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy}),
+            json!({"enabled":queue.enabled,"automation":queue.automation,"emailCodePolicy":queue.email_code_policy,"enableAfterReauth":queue.enable_after_reauth}),
         );
     }
     let (mut queue, version) = host::load(&call.host).await?;
@@ -917,8 +1056,8 @@ async fn handle(
             return Ok(json!({"ok":true}));
         }
         "api/import-phone" => {
-            let request: ImportPhone = serde_json::from_slice(&call.payload)
-                .map_err(|_| fault("手机验证请求格式无效"))?;
+            let request: ImportPhone =
+                serde_json::from_slice(&call.payload).map_err(|_| fault("手机验证请求格式无效"))?;
             let input = match request.action {
                 PhoneAction::Send => worker::LoginInput::Phone(request.value),
                 PhoneAction::Verify => worker::LoginInput::SmsCode(request.value),
@@ -1295,6 +1434,7 @@ mod tests {
     fn legacy_queue_remains_enabled_and_saved_switch_is_preserved() {
         let legacy: Queue = serde_json::from_value(json!({"jobs":[]})).unwrap();
         assert!(legacy.enabled);
+        assert!(!legacy.enable_after_reauth);
         let disabled: Queue = serde_json::from_value(json!({"jobs":[],"enabled":false})).unwrap();
         assert!(!disabled.enabled);
         assert!(

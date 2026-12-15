@@ -16,6 +16,7 @@ const emit = defineEmits<{ saved: [] }>()
 const config = ref(defaultAutomation()), groups = ref<AccountGroup[]>([])
 const ready = ref(false), loading = ref(true), saving = ref(false), error = ref(''), saved = ref(false)
 const emailCodePolicy = ref<EmailCodePolicy>('wait')
+const enableAfterReauth = ref(false)
 const interval = ref('15'), cooldown = ref('1440'), retries = ref('0')
 const statuses = ['error', 'normal', 'quota_paused', 'quota_exhausted', 'rate_limited'].map(value => ({ value, label: statusText({ status: value, enabled: true } as Account) }))
 const plans = computed(() => [...new Set(['free', 'plus', 'pro', 'team', 'business', 'unknown', ...props.accounts.map(a => planKey(a.planType)), ...config.value.plans])])
@@ -29,6 +30,7 @@ async function load() {
   try {
     const [state, options] = await Promise.all([api.jobs(), api.options()])
     emailCodePolicy.value = state.emailCodePolicy
+    enableAfterReauth.value = state.enableAfterReauth
     config.value = state.automation || defaultAutomation(); groups.value = options.groups
     interval.value = String(config.value.intervalMinutes); cooldown.value = String(config.value.cooldownMinutes); retries.value = String(config.value.retryCount); ready.value = true
   } catch (e) { error.value = (e as Error).message }
@@ -42,25 +44,37 @@ async function save() {
   if (!String(retries.value).trim() || !Number.isInteger(retryCount) || retryCount < 0 || retryCount > 3) { error.value = '网络重试次数为 0–3 次'; return }
   if (!c.statuses.length || !c.allGroups && !c.groupIds.length && !c.includeUngrouped || !c.allPlans && !c.plans.length) { error.value = '请至少选择一种状态、一个分组范围和一种订阅'; return }
   saving.value = true
-  try { const result = await api.setConfig(props.enabled, { ...c, intervalMinutes: minutes, cooldownMinutes, retryCount }, emailCodePolicy.value); if (result.automation) config.value = result.automation; saved.value = true; emit('saved') }
+  try {
+    const result = await api.setConfig(props.enabled, { ...c, intervalMinutes: minutes, cooldownMinutes, retryCount }, { emailCodePolicy: emailCodePolicy.value, enableAfterReauth: enableAfterReauth.value })
+    if (result.automation) config.value = result.automation
+    enableAfterReauth.value = result.enableAfterReauth
+    saved.value = true
+    emit('saved')
+  }
   catch (e) { error.value = (e as Error).message }
   finally { saving.value = false }
 }
 onMounted(load)
 </script>
 <template>
-  <section class="settings-page" aria-label="自动重新授权参数配置">
-    <div><h2 class="page-title">自动重新授权</h2><p class="muted">分组、账号状态与订阅条件同时满足时，后台串行重新授权，组内多选项满足任一项即可</p></div>
+  <section class="settings-page" aria-label="重新授权参数配置">
+    <div><h2 class="page-title">参数配置</h2><p class="muted">管理重新授权规则和自动扫描范围</p></div>
     <Notice v-if="!enabled" tone="warning">插件总开关已关闭，保存配置后，仍须开启总开关才能执行</Notice>
     <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>
     <div v-if="loading || error"><ZButton :loading="loading" @click="load">读取配置与分组</ZButton></div>
     <form v-if="!loading" @submit.prevent="save">
       <fieldset :disabled="saving || !ready" class="settings-fields">
+        <ZCard as="div" class="settings-card" title="重新授权后启用账号">
+          <div class="settings-fields">
+            <ZSwitch v-model="enableAfterReauth" label="成功后启用调度" aria-describedby="enable-after-reauth-help" @change="saved = false" />
+            <p id="enable-after-reauth-help" class="muted">默认关闭，保留账号原来的启用或停用状态，开启后，手动或自动重新授权成功且验明是原账号时启用调度，退回 Free、强制换工作区或需人工核对的停用账号不会自动启用，此设置不改变自动扫描范围</p>
+          </div>
+        </ZCard>
         <ZCard as="div" class="settings-card" title="重新授权邮箱验证码">
           <label class="field-label">要求邮箱验证码时<ZSelect v-model="emailCodePolicy" :options="[{ value: 'wait', label: '等待手动输入验证码' }, { value: 'stop', label: '直接停止任务' }]" aria-label="重新授权邮箱验证码处理方式" /></label>
           <p class="muted">适用于手动和自动重新授权，保存后对新启动的任务生效，等待模式下，在账号重新授权页输入验证码，仍受单号 420 秒超时限制，停止模式下结束当前任务并继续队列</p>
         </ZCard>
-        <ZCard as="div" class="settings-card" title="基本设置" description="自动授权默认关闭，更新插件不会自动登录">
+        <ZCard as="div" class="settings-card" title="自动重新授权" description="自动授权默认关闭，更新插件不会自动登录">
           <div class="settings-fields">
             <ZSwitch v-model="config.enabled" label="开启自动重新授权" aria-label="开启自动重新授权" />
             <div class="form-grid">

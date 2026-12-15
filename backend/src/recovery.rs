@@ -174,7 +174,7 @@ pub async fn commit(
     id: &str,
     snapshot: &Value,
     output: &Value,
-) -> Result<Option<&'static str>, WriteError> {
+) -> Result<(Option<&'static str>, Value), WriteError> {
     let original = &snapshot["settings"];
     let (identity, access) = validate(output, original)?;
     let current = detail(host, id).await?;
@@ -367,5 +367,5 @@ pub async fn commit(
     {
         return Err(review("读回的凭据或身份不一致").into());
     }
-    Ok(receipt_error)
+    Ok((receipt_error, after))
 }

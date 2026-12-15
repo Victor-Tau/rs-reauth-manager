@@ -178,13 +178,13 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
       <template #footer><ZButton :disabled="busy" @click="showLogout = false">取消</ZButton><ZButton type="danger" :loading="busy" :disabled="!enabled || busy" @click="submitLogout">确认退出并停止调度</ZButton></template>
     </ZDialog>
     <ZDialog v-model="showConfirm" title="确认重新授权" width="32rem" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
-      <p>重新登录以下 {{ targets.length }} 个账号，新授权将写回原账号</p><ul class="targets"><li v-for="a in targets" :key="a.id">{{ a.email || a.name }}<span v-if="!a.enabled">已停用</span></li></ul><ul class="hints muted"><li>保留分组和账号代理，通常保留启用状态</li><li>确认原工作区失效时，切回同一用户的 Free 并停止调度</li><li>密码、2FA 密钥和 RT 不在页面展示</li></ul><p v-if="error" class="danger">{{ error }}</p>
+      <p>重新登录以下 {{ targets.length }} 个账号，新授权将写回原账号</p><ul class="targets"><li v-for="a in targets" :key="a.id">{{ a.email || a.name }}<span v-if="!a.enabled">已停用</span></li></ul><ul class="hints muted"><li>保留分组和账号代理，成功后是否启用调度由参数配置决定</li><li>确认原工作区失效时，切回同一用户的 Free 并停止调度</li><li>密码、2FA 密钥和 RT 不在页面展示</li></ul><p v-if="error" class="danger">{{ error }}</p>
       <template #footer><ZButton :disabled="busy" @click="showConfirm = false">取消</ZButton><ZButton type="primary" :loading="busy" :disabled="!enabled" @click="submit"><template #icon><KeyRound :size="16" /></template>确认重新授权</ZButton></template>
     </ZDialog>
     <ZDialog v-model="showForce" title="选择登录工作区" width="34rem" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
       <p class="dialog-target">{{ forceTarget?.email || forceTarget?.name }}</p>
       <ZSelect v-model="forceWorkspace" :disabled="busy" :options="(forceSource?.workspaceChoices || []).map(w => ({ value: w.id, label: (w.name ? `${w.name}（${w.id}）` : w.id) + (w.id === forceTarget?.workspaceId ? ' · 当前工作区' : '') }))" aria-label="目标工作区" />
-      <p v-if="selectsOriginalWorkspace">将重新登录当前工作区，并沿用该账号的调度设置</p>
+      <p v-if="selectsOriginalWorkspace">将重新登录当前工作区，成功后是否启用调度由参数配置决定</p>
       <template v-else-if="forceWorkspace">
         <Notice tone="danger">将重新登录所选工作区，用新授权替换原账号的工作区及套餐，并在写回前停止调度</Notice>
         <ZCheckbox v-model="forceConfirmed" class="force-confirm" :disabled="busy" label="我确认替换原授权并停止该账号调度" />
