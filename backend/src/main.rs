@@ -682,8 +682,20 @@ impl Manager {
                         host::save(host, &queue, version).await?;
                         return Ok(());
                     }
-                    match recovery::commit(host, &job.account_id, &current.snapshot, &output).await
-                    {
+                    let initial_revision = current.snapshot["credentialRevision"].clone();
+                    let result = recovery::commit(
+                        host,
+                        &job.account_id,
+                        &mut current.snapshot,
+                        &output,
+                        current.refresh_guard.as_ref(),
+                    )
+                    .await;
+                    let checked_revision = &current.snapshot["credentialRevision"];
+                    if *checked_revision != initial_revision {
+                        job.log(&format!("宿主刷新延期，凭据内容未变，写回校验版本从 {initial_revision} 更新为 {checked_revision}"));
+                    }
+                    match result {
                         Ok((receipt_error, verified)) => {
                             if let Some(reason) = receipt_error {
                                 job.log(&format!("{reason}，已读回核实本次授权凭据"));
@@ -843,10 +855,17 @@ impl Manager {
                     return Err(fault("账号已不再异常，跳过凭据版本冲突重试"));
                 }
                 let proxy=proxies::account_route(&a)?;
+                let guard = if job.automatic && job.kind == "reauth" && a["status"] == "error"
+                    && a["_credentialState"] == "ready" && a["userId"].as_str().is_some_and(|s| !s.is_empty())
+                {
+                    recovery::refresh_guard(host, &job.account_id, &a).await
+                } else { None };
                 let start=admin(host,"POST","/api/admin/accounts/oauth/start",Some(json!({"provider":"openai","name":a["name"],"accountId":a["id"]}))).await?;
                 let flow=start["flowId"].as_str().ok_or_else(||fault("RS 授权流程无效"))?.to_owned();
                 let input=json!({"mode":"reauth","emailCodePolicy":queue.email_code_policy,"notes":a["notes"],"email":a["email"],"authorizationUrl":start["authorizationUrl"],"accountId":a["accountId"],"userId":a["userId"],"forceWorkspaceId":job.force_workspace_id,"forceFree":job.free_fallback,"detectWorkspaces":job.kind == "workspace","requireOriginalWorkspace":job.selection_original_workspace_id.is_some() && job.force_workspace_id.is_none()});
-                self.runtime.start(input,proxy,flow,json!({"settings":settings(&a),"credentialRevision":a["_credentialRevision"],"scheduling":queue.scheduling}),job.request_id.clone()).await
+                let mut worker = self.runtime.start(input,proxy,flow,json!({"settings":settings(&a),"credentialRevision":a["_credentialRevision"],"scheduling":queue.scheduling}),job.request_id.clone()).await?;
+                worker.refresh_guard = guard;
+                Ok(worker)
             }.await;
             match result {
                 Ok(worker) => self.worker = Some(worker),

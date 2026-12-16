@@ -792,6 +792,37 @@ try {
   const rescan = async () => { queueState().last_scan_at = 0; await tick() }
   const blocked = async id => (await request('jobs')).value.blockedAccountIds.includes(id)
   await request('config', { enabled: true, automation: raceConfig })
+  for (const id of ['same_deferred', 'same_rotated', 'same_recovered', 'same_expiry_changed', 'same_no_deferral']) {
+    const a = fallbackAccount(id)
+    a.groups = [{ id: 'race', name: 'Race' }]
+    revisions.set(id, 5)
+    const old = credential(a)
+    old.facts.next_refresh_at_ms = Date.now() - 10000
+    credentials.set(id, old)
+    const saved = saves.length, started = starts.length
+    await rescan()
+    assert.equal(starts.at(-1).accountId, id)
+    revisions.set(id, 6)
+    old.credential_revision = 6
+    if (id !== 'same_no_deferral') old.facts.next_refresh_at_ms += 30000
+    if (id === 'same_rotated') old.facts.material.refresh_token = 'rotated-private-rt'
+    if (id === 'same_recovered') a.status = 'normal'
+    if (id === 'same_expiry_changed') old.facts.access_token_expires_at_ms = Date.now()
+    const done = await finish(id)
+    assert.equal(starts.length, started + 1)
+    if (id === 'same_deferred') {
+      assert.equal(done.status, 'success', done.message)
+      assert.equal(saves.length, saved + 1)
+      assert.equal(revisions.get(id), 7)
+      assert.ok(done.logs.some(entry => /刷新延期.*从 5 更新为 6/.test(entry.message)))
+    } else {
+      assert.equal(done.step, 'revision_conflict', done.message)
+      assert.equal(saves.length, saved)
+    }
+    assert.doesNotMatch(JSON.stringify(queueState()), /old-secret-rt|rotated-private-rt/)
+    accounts.splice(accounts.indexOf(a), 1)
+  }
+  check('Automatic original-workspace saves follow a deferred refresh only with unchanged credentials and an unresolved error')
   for (const id of ['same_auto_refresh', 'auto_refresh_again', 'auto_config_change', 'fb_auto_change', 'auto_host_recovered']) {
     const a = fallbackAccount(id)
     a.groups = [{ id: 'race', name: 'Race' }]
@@ -800,6 +831,11 @@ try {
     assert.equal(starts.at(-1).accountId, id)
     const first = job(id).requestId
     revisions.set(id, 2)
+    if (id === 'same_auto_refresh') {
+      credentials.get(id).credential_revision = 2
+      credentials.get(id).facts.material.access_token = 'rotated-access'
+      credentials.get(id).facts.next_refresh_at_ms = Date.now() + 20000
+    }
     if (id === 'auto_config_change') a.weight++
     const conflict = await finish(id)
     assert.equal(saves.length, saved); assert.equal(completes.length, completed); assert.equal(disables.length, disabled)

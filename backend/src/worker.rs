@@ -33,6 +33,7 @@ pub struct Worker {
     pub started: u64,
     pub flow: String,
     pub snapshot: Value,
+    pub refresh_guard: Option<crate::recovery::RefreshGuard>,
     pub request_id: String,
 }
 pub enum LoginInput {
@@ -515,6 +516,7 @@ impl Runtime {
             started: crate::host::now(),
             flow,
             snapshot,
+            refresh_guard: None,
             request_id,
         })
     }
