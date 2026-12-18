@@ -171,14 +171,14 @@ fn save_error(error: SessionError) -> &'static str {
     }
 }
 
-// 仅保留在当前 Worker 内存中，不进入队列、日志或协议进程。
+// 仅保留在当前 Worker 内存中，不进入队列、日志或协议进程
 pub struct RefreshGuard {
     digest: [u8; 32],
     next_refresh: Option<i64>,
 }
 
 fn fingerprint(credential: &mut AuthCredential) -> Option<RefreshGuard> {
-    // 宿主延期会推进版本并修改下次刷新时间，其余字段（包括过期时间）必须完全一致。
+    // 宿主延期会推进版本并修改下次刷新时间，其余字段（包括过期时间）必须完全一致
     let next_refresh = credential.facts.next_refresh_at_ms.take();
     let mut hash = Sha256::new();
     let result = serde_json::to_writer(&mut hash, &credential.facts);
@@ -241,7 +241,7 @@ pub async fn commit(
             {
                 return Err(conflict);
             }
-            // 只更新本次写回的比较基准。后续检查与宿主 CAS 仍要求精确版本。
+            // 只更新本次写回的比较基准。后续检查与宿主 CAS 仍要求精确版本
             snapshot["credentialRevision"] = json!(to);
             latest
         }
