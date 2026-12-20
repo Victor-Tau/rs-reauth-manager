@@ -1,3 +1,10 @@
+# v0.14.41
+
+适用于 CPR 3.68.0 及其 RC 版本，Linux x86_64，glibc 2.28+。
+
+- 公开 SDK 与打包器固定至 [CPR v3.68.0-rc.1](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.68.0-rc.1) 的提交 `77ee32405995bcc3a3085c40dbf59dcd4ba5d126`。
+- 兼容声明包含 3.68.0 正式版，正式版及真实账号流程尚待实测。CPR 3.67.0 及其 RC 请继续使用 v0.14.40。
+
 # v0.14.40
 
 适用于 CPR 3.67.0 及其同系列 RC，Linux x86_64，glibc 2.28+。
