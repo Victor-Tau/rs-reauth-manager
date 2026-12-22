@@ -45,10 +45,10 @@ try {
         }
         else if (input.path === 'api/omnimail-check') {
           if (data.host !== 'mail.example' || data.timeoutSeconds !== 6) throw new Error('Unexpected API address or timeout')
-          result = data.accessToken ? { domains: ['custom.example', 'other.example'] } : { mailRefreshInterval: 30 }
+          result = data.accessToken || data.login ? { domains: ['custom.example', 'other.example'] } : { mailRefreshInterval: 30 }
         }
         else if (input.path === 'api/email-begin') {
-          emailRecords.push({ requestId: data.requestId, email: data.email, newEmail: data.newEmail, status: 'running', step: 'email_code', message: '换绑验证码已发送，请输入新邮箱收到的验证码', createdAt: Date.now(), hasCredentials: false, logs: Array.from({ length: 60 }, (_, i) => ({ at: i + 1, message: `阶段 ${i} · 收到响应 · HTTP 200 · 耗时 ms 123` })) })
+          emailRecords.push({ requestId: data.requestId, sourceAccountId: data.sourceAccount?.id, email: data.email, newEmail: data.newEmail, status: 'running', step: 'email_code', message: '换绑验证码已发送，请输入新邮箱收到的验证码', createdAt: Date.now(), hasCredentials: false, logs: Array.from({ length: 60 }, (_, i) => ({ at: i + 1, message: `阶段 ${i} · 收到响应 · HTTP 200 · 耗时 ms 123` })) })
           emailSecrets.set(data.requestId, `${data.newEmail}----${data.password}----${data.totpSecret}`)
           result = { records: emailRecords }
         }
@@ -78,6 +78,11 @@ try {
           result = { jobs }
         }
         else if (input.path === 'api/options') result = { groups: [{ id: 'g1', name: '测试组' }], proxies: [{ id: 'p1', name: '测试代理', endpoint: 'http://127.0.0.1:21001', enabled: true, hasAuthentication: true, accountCount: 0 }] }
+        else if (input.path === 'api/import' && data.changeRequestId) {
+          const change = emailRecords.find(r => r.requestId === data.changeRequestId && r.status === 'success')
+          jobs.push({ requestId: data.requestId + ':import', changeRequestId: data.changeRequestId, label: change.newEmail, accountId: 'new-account', kind: 'import', status: 'success', step: 'success', message: '已核对导入配置', startedAt: Date.now(), finishedAt: Date.now() })
+          result = { jobs }
+        }
         else if (input.path === 'api/import') {
           jobs.push({ requestId: `${data.requestId}:import`, label: data.email, accountId: '', kind: 'import', status: 'running', logs: Array.from({ length: 40 }, (_, i) => ({ at: 1, message: '阶段 ' + i })), step: 'import_phone', message: '', startedAt: 1, finishedAt: null }); result = { jobs }
         }
@@ -122,12 +127,13 @@ try {
       await page.close()
       continue
     }
-    await scope.getByRole('button', { name: '换绑 fixture@example.com', exact: true }).click()
-    await scope.getByText('一键换绑配置', { exact: true }).waitFor()
-    assert.equal(await scope.getByLabel('换绑原邮箱', { exact: true }).inputValue(), 'fixture@example.com')
-    assert.equal(await scope.getByLabel('换绑账号密码', { exact: true }).inputValue(), '')
+    const changeButton = scope.getByRole('button', { name: '换绑 fixture@example.com', exact: true })
+    const changeDialog = scope.getByRole('dialog', { name: '账户邮箱换绑', exact: true })
+    await changeButton.click()
+    await changeDialog.getByText(/请先在.*保存邮箱后缀/).waitFor()
     assert.equal(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/email-begin').length), 0)
-    await scope.getByRole('button', { name: '账号重新授权', exact: true }).click()
+    await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
+    await changeDialog.waitFor({ state: 'hidden' })
     const directReauth = scope.getByRole('button', { name: '重新授权 fixture@example.com', exact: true })
     assert.equal(await directReauth.isEnabled(), true)
     await directReauth.click()
@@ -243,11 +249,22 @@ try {
     await scope.getByLabel('OmniMail 请求超时').fill('6')
     await scope.getByRole('button', { name: '测试连接', exact: true }).click()
     await scope.getByText(/公开接口连接成功.*30/).waitFor()
+    await scope.getByLabel('OmniMail 登录邮箱').fill('admin@mail.example')
+    await scope.getByLabel('OmniMail 邮箱密码').fill(' mail password ')
+    await scope.getByLabel('OmniMail 设备名称').fill('Example')
+    await scope.getByLabel('OmniMail MFA 验证码').fill('123456')
+    await scope.getByRole('button', { name: '登录并读取可用域名' }).click()
+    await scope.getByText('登录成功，本次设备会话已撤销').waitFor()
+    assert.deepEqual(await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/omnimail-check').at(-1).body).login),
+      { email: 'admin@mail.example', password: ' mail password ', deviceName: 'Example', mfaCode: '123456' })
+    assert.equal(await scope.getByLabel('OmniMail 邮箱密码').inputValue(), '')
+    assert.equal(await scope.getByLabel('OmniMail MFA 验证码').inputValue(), '')
+    await scope.getByRole('radio', { name: 'Access Token' }).click()
     await mailToken.fill('om_rt_invalid')
     await scope.getByRole('button', { name: '读取可用域名' }).click()
     await scope.getByText(/请填写以 om_at_/).waitFor()
     assert.equal(await mailToken.inputValue(), '')
-    assert.equal(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/omnimail-check').length), 1)
+    assert.equal(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/omnimail-check').length), 2)
     await mailToken.fill('om_at_fixture')
     await scope.getByRole('button', { name: '读取可用域名' }).click()
     await scope.getByRole('combobox', { name: '已启用的域名' }).click()
@@ -338,6 +355,43 @@ try {
     assert.ok(emailSize.scroll <= emailSize.width + 1, JSON.stringify(emailSize)); assert.deepEqual(errors, [])
     console.log(`PASS email change paste, proxy, manual code, session resume, saved credential reveal/hide/delete at ${width}px`)
 
+    await scope.getByLabel('换绑邮箱后缀', { exact: true }).fill('mail.example')
+    await scope.getByRole('button', { name: '保存邮箱后缀', exact: true }).click()
+    await scope.getByText('邮箱后缀已保存为 mail.example', { exact: true }).waitFor()
+    await scope.getByRole('button', { name: '账号重新授权', exact: true }).click()
+    const search = scope.getByLabel('搜索账号', { exact: true })
+    await search.fill('fixture')
+    await changeButton.click()
+    await changeDialog.getByText(/沿用原账号代理.*直连/).waitFor()
+    assert.equal(await changeDialog.getByLabel('换绑新邮箱', { exact: true }).inputValue(), 'fixture@mail.example')
+    assert.ok(await changeDialog.getByLabel('换绑新邮箱', { exact: true }).evaluate(e => e.readOnly))
+    assert.equal(await changeDialog.getByLabel('换绑代理选择').count(), 0)
+    assert.equal(await scope.locator('.email-side-column').count(), 0)
+    await changeDialog.getByLabel('换绑账号密码', { exact: true }).fill('fake-password')
+    await changeDialog.getByLabel('换绑账号 2FA 密钥').fill(pastedSecret)
+    await changeDialog.getByRole('button', { name: '登录并发送换绑验证码' }).click()
+    await changeDialog.getByRole('log', { name: '换绑进度日志' }).waitFor()
+    const begin = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/email-begin').at(-1).body))
+    assert.deepEqual(begin.sourceAccount, { id: 'fixture', endpoint: '' })
+    assert.equal(begin.proxyUrl, '')
+    assert.equal(begin.outboundProxyId, '')
+    await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
+    await changeDialog.waitFor({ state: 'hidden' })
+    assert.equal(await search.inputValue(), 'fixture')
+    await changeButton.click()
+    await changeDialog.getByLabel('邮箱验证码', { exact: true }).fill('123456')
+    await changeDialog.getByRole('button', { name: '确认换绑并保存资料' }).click()
+    await changeDialog.getByText('换绑成功', { exact: true }).waitFor()
+    assert.equal(await changeDialog.getByLabel('换绑后导入密码').inputValue(), '')
+    await changeDialog.getByLabel('换绑后导入密码').fill('fresh-password')
+    await changeDialog.getByLabel('换绑后导入 2FA 密钥').fill(pastedSecret)
+    await changeDialog.getByRole('button', { name: '确认导入并同步配置' }).click()
+    await changeDialog.getByText(/已核对导入配置/).waitFor()
+    await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
+    await changeDialog.waitFor({ state: 'hidden' })
+    assert.equal(await search.inputValue(), 'fixture')
+    assert.deepEqual(errors, [])
+    console.log(`PASS account dialog, saved target, proxy lock, session resume and confirmed configuration import at ${width}px`)
     await page.close()
   }
 } catch (error) { for (const p of browser.contexts().flatMap(c => c.pages())) { await p.screenshot({ path: resolve(root, '.cache/reauth-ui/failure.png'), fullPage: true }).catch(() => {}); console.log(await p.frames().at(-1).locator('body').innerText().catch(() => 'no page')) } throw error } finally { await browser.close() }

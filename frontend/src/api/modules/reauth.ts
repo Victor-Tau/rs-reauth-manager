@@ -10,6 +10,8 @@ export const api = {
     request('POST', 'api/omnimail-check', { host, timeoutSeconds }).then(parseMailConfig),
   mailDomains: (host: string, timeoutSeconds: number, accessToken: string) =>
     request('POST', 'api/omnimail-check', { host, timeoutSeconds, accessToken }).then(parseMailDomains),
+  mailDomainsWithLogin: (host: string, timeoutSeconds: number, login: { email: string; password: string; deviceName: string; mfaCode?: string }) =>
+    request('POST', 'api/omnimail-check', { host, timeoutSeconds, login }).then(parseMailDomains),
   emailChanges: () => request('GET', 'api/email-changes').then(parseEmailChanges),
   emailBegin: (input: EmailChangeRequest) => request('POST', 'api/email-begin', input).then(parseEmailChanges),
   emailCode: (requestId: string, code: string) => request('POST', 'api/email-code', { requestId, code }).then(parseEmailChanges),
@@ -19,6 +21,8 @@ export const api = {
   setConfig: (enabled: boolean, automation?: AutomationConfig, policy?: Partial<SchedulingPolicy> & { emailCodePolicy?: EmailCodePolicy }) => request('POST', 'api/config', { enabled, ...policy, ...(automation ? { automation } : {}) }).then(parseConfig),
   options: () => request('GET', 'api/options').then(parseOptions),
   importAccount: (input: ImportRequest) => request('POST', 'api/import', input).then(parseJobs),
+  importChangedEmail: (requestId: string, changeRequestId: string, password: string, totpSecret: string) =>
+    request('POST', 'api/import', { requestId, changeRequestId, password, totpSecret }).then(parseJobs),
   importPhone: (requestId: string, action: 'send' | 'verify', value: string, attempt?: number) => request('POST', 'api/import-phone', { requestId, action, value, attempt }).then(parseTick),
   importBatch: (requestId: string, accounts: ImportRequest[]) => request('POST', 'api/import-batch', { requestId, accounts }).then(parseJobs),
   accounts: () => request('GET', 'api/accounts').then(parseAccounts),

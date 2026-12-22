@@ -33,6 +33,8 @@ const JOB_TIMEOUT_MS: u64 = 420000;
 #[serde(rename_all = "camelCase")]
 struct Job {
     request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change_request_id: Option<String>,
     account_id: String,
     status: String,
     step: String,
@@ -66,6 +68,7 @@ impl Job {
     fn queued(request_id: String, account_id: String, automatic: bool) -> Self {
         Self {
             request_id,
+            change_request_id: None,
             account_id,
             status: "queued".into(),
             step: "queued".into(),
@@ -374,7 +377,7 @@ fn require_idle(a: &Value) -> Result<(), PluginFault> {
         )),
     }
 }
-async fn detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
+async fn account_detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
     let data = admin(
         host,
         "GET",
@@ -382,10 +385,14 @@ async fn detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
         None,
     )
     .await?;
-    let mut a = data["account"].clone();
+    let a = data["account"].clone();
     if a["id"] != id || !eligible(&a) {
         return Err(fault("该账号不是适用的 OpenAI OAuth 账号"));
     }
+    Ok(a)
+}
+async fn detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
+    let mut a = account_detail(host, id).await?;
     let reply = host
         .call(
             "host.auth.get_runtime",
@@ -1235,6 +1242,7 @@ async fn handle(
             }
             queue.jobs.push(Job {
                 request_id: key,
+                change_request_id: None,
                 account_id: source.account_id,
                 status: "queued".into(),
                 step: "queued".into(),

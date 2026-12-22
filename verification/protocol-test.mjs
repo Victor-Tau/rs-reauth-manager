@@ -179,6 +179,13 @@ async function callback(meta, payload) {
       if ('accountId' in data) { assert.deepEqual(Object.keys(data).sort(), ['accountId', 'name', 'provider']); dataReply = { flowId: `flow_${data.accountId}`, authorizationUrl: nativeAuthorization } }
       else { assert.deepEqual(Object.keys(data).sort(), ['name', 'outboundProxyId', 'provider']); const flowId = `import_flow_${importFlows.size}`; importFlows.set(flowId, data); dataReply = { flowId, authorizationUrl: nativeAuthorization } }
     }
+    else if (url.pathname === '/api/admin/accounts/batch-update' && data.quotaSettings) {
+      const a = accounts.find(a => a.id === data.accountIds[0])
+      assert.equal(a.enabled, false)
+      a.quotaSettings = data.quotaSettings
+      a.autoUseQuotaCredits = data.autoUseQuotaCredits
+      dataReply = {}
+    }
     else if (url.pathname === '/api/admin/accounts/batch-update') {
       assert.equal(meta.params.method, 'POST'); assert.deepEqual(Object.keys(data).sort(), ['accountIds', 'enabled']); assert.equal(data.accountIds.length, 1); assert.equal(typeof data.enabled, 'boolean')
       const a = accounts.find(a => a.id === data.accountIds[0]); assert.equal(a.capacity.usedSlots, 0)
@@ -206,6 +213,12 @@ async function callback(meta, payload) {
       if (importCompleteFailure) { status = 502; code = 50201; dataReply = null }
       else {
         const flow = importFlows.get(data.flowId), id = `acct_import_${importFlows.size}`, a = make(id)
+        if (flow.name.startsWith('email_platform_source')) {
+          a.userId = 'source-user'
+          a.quotaSettings = {}
+          a.autoUseQuotaCredits = false
+          assert.equal(data.settings.notes, '')
+        }
         a.email = flow.name; a.name = flow.name; a.enabled = false; a.status = 'normal'; a.planType = 'free'
         a.notes = data.settings.notes; a.weight = data.settings.weight; a.concurrencyLimit = data.settings.concurrencyLimit; a.modelAccess = structuredClone(data.settings.modelAccess); a.groups = groups.filter(g => data.settings.groupIds.includes(g.id))
         a.outboundProxyEndpoint = flow.outboundProxyId ? 'http://127.0.0.1:21001' : null
@@ -979,6 +992,10 @@ try {
     assert.equal((await request('omnimail-check', { ...probe, ...invalid })).status, 400)
   assert.deepEqual((await request('omnimail-check', probe)).value, { mailRefreshInterval: 30 })
   assert.deepEqual((await request('omnimail-check', { ...probe, accessToken: 'om_at_fixture' })).value, { domains: ['example.com'] })
+  const mailLogin = { email: 'admin@mail.example', password: ' mail password ', deviceName: 'Example', mfaCode: '123456' }
+  assert.deepEqual((await request('omnimail-check', { ...probe, login: mailLogin })).value, { domains: ['example.com'] })
+  assert.equal((await request('omnimail-check', { ...probe, login: mailLogin, accessToken: 'om_at_fixture' })).status, 400)
+  assert.equal((await request('omnimail-check', { ...probe, login: { ...mailLogin, password: '' } })).status, 400)
   assert.equal(records.get('email-settings'), persisted)
   assert.ok(!JSON.stringify(persisted).includes('om_at_fixture'))
   check('OmniMail checks use temporary credentials, validate timeouts and preserve settings on suffix updates')
@@ -992,6 +1009,58 @@ try {
   assert.equal((await request('email-begin', { ...emailBody(), newEmail: 'bad' })).status, 400)
   assert.equal((await request('email-begin', { ...emailBody(), proxyUrl: 'ftp://invalid' })).status, 400)
   assert.equal((await request('email-begin', { ...emailBody(), proxyUrl: '', outboundProxyId: 'missing-proxy' })).status, 400)
+  const source = proxyAccount('email_platform_source')
+  Object.assign(source, { name: source.email, userId: 'source-user', quotaSettings: { weekly: { limitPercent: 77, warmup: { model: 'example' } } }, autoUseQuotaCredits: true, modelAccess: { mode: 'allowlist', models: ['example', 'sample'] }, weight: 29, concurrencyLimit: 3 })
+  importTransports.set(source.id, 'prefer_websocket')
+  const original = structuredClone(source)
+  const bound = { ...emailBody(source.id), proxyUrl: '', sourceAccount: { id: source.id, endpoint: source.outboundProxyEndpoint }, newEmail: source.id + '@bb.com' }
+  for (const change of [
+    { proxyUrl: 'http://127.0.0.1:21001' }, { outboundProxyId: 'proxy_default' },
+    { newEmail: 'other@bb.com' }, { newEmail: source.id + '@unknown.example' },
+    { sourceAccount: { id: source.id, endpoint: '' } }, { sourceAccount: { ...bound.sourceAccount, id: 'good' } },
+  ]) assert.equal((await request('email-begin', { ...bound, ...change })).status, 400)
+  accountProxies.set(source.id, 'unavailable')
+  assert.equal((await request('email-begin', bound)).status, 400)
+  accountProxies.delete(source.id)
+  assert.equal((await request('email-begin', bound)).status, 200)
+  await emailWait(bound.requestId, r => r.step === 'email_code')
+  assert.equal(emailRecord(bound.requestId).sourceAccountId, source.id)
+  assert.deepEqual(proxyCalls.slice(-2), ['proxy_default', 'proxy_default'])
+  const sourceCode = { requestId: bound.requestId, code: '445566' }
+  await request('email-settings', { emailSuffix: 'changed.example' })
+  assert.equal((await request('email-code', sourceCode)).status, 400)
+  await request('email-settings', { emailSuffix: 'bb.com' })
+  source.outboundProxyEndpoint = null
+  assert.equal((await request('email-code', sourceCode)).status, 400)
+  source.outboundProxyEndpoint = original.outboundProxyEndpoint
+  assert.equal(emailRecord(bound.requestId).credentials, null)
+  assert.equal((await request('email-code', sourceCode)).status, 200)
+  await emailWait(bound.requestId, r => r.status === 'success')
+  assert.deepEqual(source, original)
+  const afterChange = { requestId: randomUUID(), changeRequestId: bound.requestId, password: 'manual-new-password', totpSecret: 'GEZDGNBVGY3TQOJQ' }
+  assert.equal((await request('import', { ...afterChange, changeRequestId: randomUUID() })).status, 400)
+  assert.equal((await request('import', afterChange)).status, 200)
+  const migratedJob = await finishImport(afterChange.requestId)
+  assert.equal(migratedJob.status, 'success', migratedJob.message)
+  assert.equal(migratedJob.changeRequestId, bound.requestId)
+  const beforeRepeat = starts.length
+  assert.equal((await request('import', { ...afterChange, requestId: randomUUID() })).status, 200)
+  assert.equal(starts.length, beforeRepeat)
+  const migrated = accounts.find(a => a.id === migratedJob.accountId)
+  for (const key of ['quotaSettings', 'autoUseQuotaCredits', 'modelAccess', 'concurrencyLimit', 'weight', 'enabled', 'groups', 'outboundProxyEndpoint']) assert.deepEqual(migrated[key], original[key])
+  assert.equal(migrated.notes, bound.newEmail + '----manual-new-password----GEZDGNBVGY3TQOJQ')
+  assert.equal(importTransports.get(migrated.id), 'prefer_websocket')
+  assert.deepEqual(source, original)
+  check('Explicit post-change import inherits configuration and regenerates login notes from newly entered credentials')
+  const directSource = proxyAccount('email_direct_source')
+  directSource.outboundProxyEndpoint = null
+  const directChange = { ...emailBody(directSource.id), proxyUrl: '', sourceAccount: { id: directSource.id, endpoint: '' }, newEmail: directSource.id + '@bb.com' }
+  const callsBeforeDirect = proxyCalls.length
+  assert.equal((await request('email-begin', directChange)).status, 200)
+  await emailWait(directChange.requestId, r => r.step === 'email_code')
+  assert.equal(proxyCalls.length, callsBeforeDirect)
+  await request('email-cancel', { requestId: directChange.requestId })
+  check('Account dialog enforces the configured target and exact original proxy or direct route, with confirmation-time checks')
   const platformEmail = { ...emailBody('email_platform'), proxyUrl: '', outboundProxyId: 'proxy_default' }
   assert.equal((await request('email-begin', platformEmail)).status, 200)
   await emailWait(platformEmail.requestId, r => r.step === 'email_code')

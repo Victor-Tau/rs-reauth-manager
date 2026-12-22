@@ -1,4 +1,6 @@
 //! 通过 CPR 原生 OAuth 导入账号，登录秘密仅保留在私有进程内存
+mod changed_email;
+
 use crate::{
     Job, Manager, Queue,
     host::{admin, fault, now, query},
@@ -71,7 +73,7 @@ struct Settings {
     group_ids: Vec<String>,
 }
 impl Settings {
-    fn validate(&self) -> Result<(), PluginFault> {
+    fn validate(&self, inherited: bool) -> Result<(), PluginFault> {
         let m = &self.model_access;
         if self.notes.chars().count() > 500
             || self
@@ -84,8 +86,12 @@ impl Settings {
                 .is_some_and(|v| v == 0 || v > u32::MAX as u64)
             || self.group_ids.len() > 100
             || self.group_ids.iter().any(|s| s.is_empty() || s.len() > 128)
-            || m.mode != "allowlist"
-            || m.models.is_empty()
+            || !match m.mode.as_str() {
+                "allowlist" => !m.models.is_empty(),
+                "denylist" => inherited && !m.models.is_empty(),
+                "all" => inherited && m.models.is_empty(),
+                _ => false,
+            }
             || m.models.len() > 256
             || m.models.iter().any(|s| {
                 s.is_empty()
@@ -117,6 +123,14 @@ pub(crate) struct Import {
     login_proxy_url: String,
     save_login_notes: bool,
     settings: Settings,
+    #[serde(skip)]
+    source: Value,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Submission {
+    Regular(Import),
+    Changed(changed_email::Request),
 }
 fn valid_id(id: &str) -> bool {
     !id.is_empty()
@@ -160,7 +174,7 @@ fn validate(request: &mut Import) -> Result<String, PluginFault> {
     if request.save_login_notes {
         request.settings.notes = notes.clone()
     }
-    request.settings.validate()?;
+    request.settings.validate(!request.source.is_null())?;
     request.settings.model_access.models.sort();
     request.settings.model_access.models.dedup();
     request.settings.group_ids.sort();
@@ -247,7 +261,7 @@ async fn launch(
         .ok_or_else(|| fault("CPR 授权流程无效"))?
         .to_owned();
     let input = json!({"mode":"import","manualPhone":true,"notes":notes,"email":request.email,"authorizationUrl":start["authorizationUrl"],"accountId":request.workspace_id});
-    let snapshot = json!({"email":request.email,"settings":request.settings,"transport":request.transport,"proxy":proxy_snapshot});
+    let snapshot = json!({"source":request.source,"email":request.email,"settings":request.settings,"transport":request.transport,"proxy":proxy_snapshot});
     runtime.start(input, proxy, flow, snapshot, id).await
 }
 
@@ -273,8 +287,19 @@ pub async fn submit(
     if !queue.enabled {
         return Err(fault("插件已关闭，请先打开插件开关"));
     }
-    let mut request: Import =
-        serde_json::from_slice(payload).map_err(|_| fault("导入请求格式无效"))?;
+    let submission = serde_json::from_slice(payload).map_err(|_| fault("导入请求格式无效"))?;
+    let (mut request, change_request_id) = match submission {
+        Submission::Regular(request) => (request, None),
+        Submission::Changed(input) => {
+            let change_id = input.change_request_id.clone();
+            if let Some(job) = queue.jobs.iter().rev().find(|job| job.change_request_id.as_ref() == Some(&change_id))
+                && (job.active() || !job.account_id.is_empty() || !matches!(job.status.as_str(), "failed" | "cancelled"))
+            {
+                return Ok(json!({"jobs":queue.jobs}));
+            }
+            (changed_email::prepare(host, input).await?, Some(change_id))
+        }
+    };
     validate(&mut request)?;
     let id = format!("{}:import", request.request_id);
     if queue.jobs.iter().any(|j| j.request_id == id) {
@@ -287,6 +312,7 @@ pub async fn submit(
     manager.runtime.prepare().await?;
     let mut job = Job::queued(id.clone(), String::new(), false);
     job.kind = "import".into();
+    job.change_request_id = change_request_id;
     job.label = request.email.clone();
     job.status = "running".into();
     job.step = "preparing".into();
@@ -430,7 +456,14 @@ pub async fn finish(host: &HostClient, job: &mut Job, current: &Worker, output: 
         }
         // 先停用建号，核对身份与参数后再按要求启用
         let mut settings = current.snapshot["settings"].clone(); settings["enabled"] = json!(false);
-        let done = admin(host, "POST", "/api/admin/accounts/oauth/complete", Some(json!({"provider":"openai","flowId":current.flow,"callbackUrl":output["callbackUrl"],"settings":settings}))).await?;
+        let source = &current.snapshot["source"];
+        changed_email::recheck(host, &current.snapshot).await?;
+        let mut initial = settings.clone();
+        if !source.is_null() {
+            // Defer policy and notes until the new OAuth identity has been checked.
+            initial = json!({"enabled":false, "concurrencyLimit":null, "weight":1, "groupIds":[], "notes":""});
+        }
+        let done = admin(host, "POST", "/api/admin/accounts/oauth/complete", Some(json!({"provider":"openai","flowId":current.flow,"callbackUrl":output["callbackUrl"],"settings":initial}))).await?;
         let id = done["accountId"].as_str().filter(|id| valid_id(id)).ok_or_else(|| fault("导入结果未知，请在 CPR 中核对账号，勿重复提交"))?;
         job.account_id = id.into();
         let detail = admin(host, "GET", &query("/api/admin/accounts/detail", &[("accountId",id)]), None).await?;
@@ -443,6 +476,13 @@ pub async fn finish(host: &HostClient, job: &mut Job, current: &Worker, output: 
         let (mut queue, version) = crate::host::load(host).await?;
         if let Some(stored) = queue.jobs.iter_mut().find(|j| j.request_id == job.request_id) { stored.account_id = id.into() }
         crate::host::save(host, &queue, version).await?;
+        if a["id"] != id { return Err(fault("导入账号 ID 不匹配")) }
+        changed_email::verify_identity(source, a)?;
+        if !source.is_null() {
+            changed_email::apply_quota(host, source, a).await?;
+            settings["name"] = source["name"].clone();
+            settings["platformIcon"] = source["platformIcon"].clone();
+        }
         let mut update = settings.clone();
         update["accountId"] = json!(id); update["connection"] = json!({"transport":current.snapshot["transport"]});
         admin(host, "POST", "/api/admin/accounts/update", Some(update.clone())).await?;
@@ -489,6 +529,16 @@ async fn verify(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
+    let source = &snapshot["source"];
+    changed_email::verify_identity(source, a)?;
+    if !source.is_null() {
+        changed_email::recheck(host, snapshot).await?;
+        if ["quotaSettings", "autoUseQuotaCredits", "name", "platformIcon"].iter().any(|field| source[*field] != a[*field])
+            || a["email"] != snapshot["email"]
+        {
+            return Err(fault("换绑导入配置核对失败"));
+        }
+    }
     if a["id"] != id
         || a["enabled"] != settings["enabled"]
         || a["notes"].as_str().unwrap_or_default() != settings["notes"].as_str().unwrap_or_default()
@@ -529,22 +579,28 @@ mod tests {
             },
             group_ids: vec![],
         };
-        assert!(s.validate().is_ok());
+        assert!(s.validate(false).is_ok());
         s.weight = 101;
-        assert!(s.validate().is_err());
+        assert!(s.validate(false).is_err());
         s.weight = 1;
         s.concurrency_limit = Some(0);
-        assert!(s.validate().is_err());
+        assert!(s.validate(false).is_err());
         s.concurrency_limit = Some(u32::MAX.into());
-        assert!(s.validate().is_ok());
+        assert!(s.validate(false).is_ok());
+        s.model_access.mode = "denylist".into();
+        assert!(s.validate(true).is_ok());
+        assert!(s.validate(false).is_err());
         s.model_access.mode = "all".into();
-        assert!(s.validate().is_err());
+        assert!(s.validate(false).is_err());
+        assert!(s.validate(true).is_err());
+        s.model_access.models.clear();
+        assert!(s.validate(true).is_ok());
         s.model_access.mode = "allowlist".into();
         s.model_access.models.clear();
-        assert!(s.validate().is_err());
+        assert!(s.validate(false).is_err());
         s.model_access.models.push("gpt-5".into());
-        assert!(s.validate().is_ok());
+        assert!(s.validate(false).is_ok());
         s.model_access.models.push("gpt-*".into());
-        assert!(s.validate().is_err());
+        assert!(s.validate(false).is_err());
     }
 }

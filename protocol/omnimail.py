@@ -62,33 +62,86 @@ def project(data, authenticated):
     return {"domains": sorted(domains)}
 
 
-def check(params):
-    host = params["host"]
-    token = params.get("accessToken", "")
-    if not valid_name(host) or (token and not re.fullmatch(r"om_at_[A-Za-z0-9_-]{1,1024}", token)):
-        return {"error": "invalid"}
+class RequestError(Exception):
+    def __init__(self, kind, **details):
+        self.result = {"error": kind, **details}
+
+
+def request(params, path, *, token=None, payload=None):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    conn = PublicHTTPS(host, timeout=params["timeoutSeconds"], context=ssl.create_default_context())
+    conn = PublicHTTPS(params["host"], timeout=params["timeoutSeconds"], context=ssl.create_default_context())
     try:
-        conn.request("GET", "/api/domains" if token else "/api/config", headers=headers)
+        if payload is None:
+            conn.request("GET", path, headers=headers)
+        else:
+            headers["Content-Type"] = "application/json"
+            conn.request("POST", path, body=json.dumps(payload).encode(), headers=headers)
         with conn.getresponse() as response:
-            if response.status != 200:
-                return {"error": "http", "status": response.status}
+            if response.status != 200 and not (path == "/api/auth/token" and response.status == 201):
+                if path == "/api/auth/token" and response.status in (400, 401, 403, 422):
+                    raise RequestError("login")
+                raise RequestError("http", status=response.status)
             if response.headers.get_content_type() != "application/json":
                 raise ValueError()
             raw = response.read(MAX_BYTES + 1)
             if len(raw) > MAX_BYTES:
-                return {"error": "limit"}
-            return project(json.loads(raw), bool(token))
+                raise RequestError("limit")
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError()
+            return data
     finally:
         conn.close()
+
+
+def password_domains(params):
+    login = params["login"]
+    issued = request(params, "/api/auth/token", payload=login)
+    access = issued.get("accessToken")
+    refresh = issued.get("refreshToken")
+    valid_access = isinstance(access, str) and re.fullmatch(r"om_at_[A-Za-z0-9_-]{1,1024}", access)
+    valid_refresh = isinstance(refresh, str) and re.fullmatch(r"om_rt_[A-Za-z0-9_-]{1,1024}", refresh)
+    try:
+        if not valid_access or issued.get("tokenType", "Bearer") != "Bearer":
+            raise RequestError("format")
+        return project(request(params, "/api/domains", token=access), True)
+    finally:
+        # Only revoke a session this check created, including on failed domain reads.
+        try:
+            if valid_refresh:
+                result = request(params, "/api/auth/token/revoke", payload={"refreshToken": refresh})
+            elif valid_access:
+                result = request(params, "/api/logout", token=access, payload={})
+            else:
+                raise RequestError("session")
+            if result.get("ok") is not True:
+                raise RequestError("session")
+        except (RequestError, OSError, http.client.HTTPException, ValueError, RecursionError):
+            raise RequestError("session") from None
+
+
+def check(params):
+    if not valid_name(params["host"]):
+        return {"error": "invalid"}
+    if "login" in params:
+        if "accessToken" in params:
+            return {"error": "invalid"}
+        return password_domains(params)
+    if "accessToken" in params:
+        token = params["accessToken"]
+        if not isinstance(token, str) or not re.fullmatch(r"om_at_[A-Za-z0-9_-]{1,1024}", token):
+            return {"error": "invalid"}
+        return project(request(params, "/api/domains", token=token), True)
+    return project(request(params, "/api/config"), False)
 
 
 def run(params):
     try:
         return check(params)
+    except RequestError as error:
+        return error.result
     except PermissionError:
         return {"error": "address"}
     except ssl.SSLError:

@@ -24,11 +24,42 @@ pub struct Begin {
     proxy_url: String,
     #[serde(default)]
     outbound_proxy_id: String,
+    source_account: Option<SourceAccount>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceAccount {
+    id: String,
+    endpoint: String,
+}
+
+async fn source_route(
+    host: &HostClient,
+    id: &str,
+    email: &str,
+) -> Result<(crate::proxies::Route, Value), PluginFault> {
+    let mut account = crate::account_detail(host, id).await?;
+    if !account["email"]
+        .as_str()
+        .is_some_and(|current| current.eq_ignore_ascii_case(email))
+    {
+        return Err(fault("原账号邮箱已变化，请刷新账号列表"));
+    }
+    account["_proxyBinding"] = crate::proxies::binding(host, &account).await?;
+    let route = crate::proxies::account_route(&account)?;
+    let snapshot = json!({
+        "endpoint": crate::proxies::endpoint(&account)?.unwrap_or_default(),
+        "binding": account["_proxyBinding"],
+    });
+    Ok((route, snapshot))
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_account_id: Option<String>,
     email: String,
     new_email: String,
     status: String,
@@ -207,9 +238,25 @@ pub async fn recover(host: &HostClient) -> Result<(), PluginFault> {
 pub async fn list(host: &HostClient) -> Result<Value, PluginFault> {
     let (records, _) = load(host).await?;
     Ok(
-        json!({"records": records.iter().rev().map(|r| json!({"requestId":r.request_id,"email":r.email,"newEmail":r.new_email,"status":r.status,"step":r.step,"message":r.message,"createdAt":r.created_at,"hasCredentials":r.credentials.is_some(),"logs":r.logs})).collect::<Vec<_>>()}),
+        json!({"records": records.iter().rev().map(|r| json!({"requestId":r.request_id,"sourceAccountId":r.source_account_id,"email":r.email,"newEmail":r.new_email,"status":r.status,"step":r.step,"message":r.message,"createdAt":r.created_at,"hasCredentials":r.credentials.is_some(),"logs":r.logs})).collect::<Vec<_>>()}),
     )
 }
+pub(crate) async fn import_source(
+    host: &HostClient,
+    change_id: &str,
+) -> Result<(String, String, String), PluginFault> {
+    let record = load(host)
+        .await?
+        .0
+        .into_iter()
+        .find(|r| r.request_id == change_id && r.status == "success")
+        .ok_or_else(|| fault("仅支持已确认成功的换绑记录"))?;
+    let id = record
+        .source_account_id
+        .ok_or_else(|| fault("换绑记录没有关联原账号"))?;
+    Ok((id, record.email, record.new_email))
+}
+
 fn valid_email(value: &str) -> bool {
     value.len() <= 254
         && value.split('@').count() == 2
@@ -217,6 +264,18 @@ fn valid_email(value: &str) -> bool {
         && !value.contains("----")
         && !value.chars().any(|c| c.is_whitespace() || c.is_control())
 }
+async fn verify_target(host: &HostClient, email: &str, new_email: &str) -> Result<(), PluginFault> {
+    let suffix = normalize_suffix(&load_settings(host).await?.0.email_suffix)?;
+    if suffix.is_empty() {
+        return Err(fault("请先在一键换绑配置中保存邮箱后缀"));
+    }
+    let (local, _) = email.split_once('@').ok_or_else(|| fault("原邮箱无效"))?;
+    if new_email != format!("{local}@{suffix}") {
+        return Err(fault("新邮箱与一键换绑配置不一致，请核对后缀并重新发起"));
+    }
+    Ok(())
+}
+
 pub async fn begin(
     manager: &mut Manager,
     host: &HostClient,
@@ -291,7 +350,22 @@ pub async fn begin(
         return Err(fault("该邮箱已有成功或待核对记录，请先检查历史记录"));
     }
     manager.runtime.prepare().await?;
-    let (proxy, proxy_snapshot) = if request.outbound_proxy_id.is_empty() {
+    let (proxy, proxy_snapshot) = if let Some(source) = &request.source_account {
+        if source.id.is_empty()
+            || source.id.len() > 256
+            || source.id.chars().any(char::is_control)
+            || !request.proxy_url.is_empty()
+            || !request.outbound_proxy_id.is_empty()
+        {
+            return Err(fault("从账号列表换绑只能沿用原账号出站设置"));
+        }
+        verify_target(host, &request.email, &request.new_email).await?;
+        let (route, snapshot) = source_route(host, &source.id, &request.email).await?;
+        if snapshot["endpoint"] != source.endpoint {
+            return Err(fault("原账号代理已变化，请刷新账号列表后重试"));
+        }
+        (route, snapshot)
+    } else if request.outbound_proxy_id.is_empty() {
         (
             crate::proxies::Route::Local(request.proxy_url.clone()),
             Value::Null,
@@ -301,6 +375,7 @@ pub async fn begin(
             .await?
     };
     records.push(Record {
+        source_account_id: request.source_account.map(|source| source.id),
         request_id: request.request_id.clone(),
         email: request.email.clone(),
         new_email: request.new_email.clone(),
@@ -517,7 +592,13 @@ pub async fn action(
     if !host::load(host).await?.0.enabled {
         return Err(fault("插件已关闭"));
     }
-    if !pending.proxy_snapshot.is_null() {
+    if let Some(id) = &records[index].source_account_id {
+        verify_target(host, &records[index].email, &records[index].new_email).await?;
+        let (_, current) = source_route(host, id, &records[index].email).await?;
+        if current != pending.proxy_snapshot {
+            return Err(fault("原账号代理已变化，请取消会话后重新发起"));
+        }
+    } else if !pending.proxy_snapshot.is_null() {
         let proxies = crate::importing::options(host).await?;
         if !proxies["proxies"].as_array().is_some_and(|items| {
             items.iter().any(|p| {

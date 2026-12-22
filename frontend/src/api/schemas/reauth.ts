@@ -38,6 +38,7 @@ function account(value: unknown): value is Account {
 function job(value: unknown): value is Job {
   return isRecord(value) && typeof value.requestId === 'string' && typeof value.accountId === 'string'
     && typeof value.message === 'string' && typeof value.step === 'string'
+    && (value.changeRequestId === undefined || typeof value.changeRequestId === 'string')
     && (value.smsError === undefined || typeof value.smsError === 'string' && value.smsError.length <= 800)
     && (value.phoneAttempt === undefined || typeof value.phoneAttempt === 'number' && Number.isSafeInteger(value.phoneAttempt) && value.phoneAttempt >= 0)
     && (value.label === undefined || typeof value.label === 'string' && value.label.length <= 254)
@@ -84,6 +85,7 @@ export function parseOptions(value: unknown): Options {
 
 export function parseEmailChanges(value: unknown): { records: EmailChangeRecord[] } {
   if (!isRecord(value) || !Array.isArray(value.records) || value.records.length > 100 || !value.records.every(r => isRecord(r)
+    && (r.sourceAccountId === undefined || nullableString(r.sourceAccountId))
     && ['requestId', 'email', 'newEmail', 'step', 'message'].every(k => typeof r[k] === 'string')
     && typeof r.status === 'string' && ['running', 'verifying', 'success', 'failed', 'review', 'interrupted', 'cancelled'].includes(r.status)
     && typeof r.createdAt === 'number' && Number.isSafeInteger(r.createdAt) && r.createdAt >= 0 && typeof r.hasCredentials === 'boolean'

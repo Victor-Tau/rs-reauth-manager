@@ -53,6 +53,37 @@ class OmniMailTests(unittest.TestCase):
         self.assertEqual(self.request({"domains": [{"name": "a@b.com", "isActive": True}]}, auth=True), {"error": "format"})
         self.assertEqual(self.request("x" * omnimail.MAX_BYTES), {"error": "limit"})
 
+    def test_password_exchange_uses_only_same_host_and_revokes(self):
+        login = {"email": "admin@mail.example", "password": " example ", "deviceName": "Example"}
+        issued = {"accessToken": self.token, "refreshToken": "om_rt_fixture", "tokenType": "Bearer"}
+        for domain_status, revoked, expected in [
+                (200, True, {"domains": ["example.com"]}),
+                (403, True, {"error": "http", "status": 403}),
+                (200, False, {"error": "session"})]:
+            connections = [MagicMock() for _ in range(3)]
+            rows = {"domains": [{"name": "example.com", "isActive": True}]}
+            for conn, data, status in zip(connections, [issued, rows, {"ok": revoked}], [201, domain_status, 200]):
+                response = conn.getresponse.return_value.__enter__.return_value
+                response.status = status
+                response.headers.get_content_type.return_value = "application/json"
+                response.read.return_value = json.dumps(data).encode()
+            with patch.object(omnimail, "PublicHTTPS", side_effect=connections) as ctor:
+                self.assertEqual(omnimail.run(self.params | {"login": login}), expected)
+                self.assertEqual([c.args[0] for c in ctor.call_args_list], ["mail.example"] * 3)
+            headers = {"Accept": "application/json", "Content-Type": "application/json"}
+            connections[0].request.assert_called_once_with("POST", "/api/auth/token", body=json.dumps(login).encode(), headers=headers)
+            connections[1].request.assert_called_once_with("GET", "/api/domains", headers={"Accept": "application/json", "Authorization": "Bearer " + self.token})
+            connections[2].request.assert_called_once_with("POST", "/api/auth/token/revoke", body=json.dumps({"refreshToken": "om_rt_fixture"}).encode(), headers=headers)
+
+    def test_login_rejection_does_not_retry_or_return_secrets(self):
+        login = {"email": "admin@mail.example", "password": "example", "deviceName": "Example", "mfaCode": "123456"}
+        with patch.object(omnimail, "PublicHTTPS") as ctor:
+            response = ctor.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 401
+            self.assertEqual(omnimail.run(self.params | {"login": login}), {"error": "login"})
+            ctor.assert_called_once()
+            response.read.assert_not_called()
+
     def test_bad_host_and_token_never_connect(self):
         with patch.object(omnimail, "PublicHTTPS") as ctor:
             for invalid in ({"host": "localhost"}, {"host": "127.0.0.1"}, {"host": "user@mail.example"},

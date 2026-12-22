@@ -68,12 +68,11 @@ function updateCompact() { compact.value = !!media?.matches }
 onMounted(() => { media = window.matchMedia('(max-width: 700px)'); updateCompact(); media.addEventListener('change', updateCompact) })
 onUnmounted(() => media?.removeEventListener('change', updateCompact))
 const columns = computed(() => compact.value ? compactColumns.map(column => column.key === 'actions' ? { ...column, width: 152 } : column.key === 'identity' ? { ...column, minWidth: 140 } : column) : baseColumns)
-const sourceEmail = ref('')
-function openEmailChange(email: string) {
-  sourceEmail.value = email
-  section.value = 'email'
-  window.scrollTo(0, 0)
-}
+const changeAccount = ref<Account | null>(null)
+const showEmailChange = computed({
+  get: () => !!changeAccount.value,
+  set: value => { if (!value) changeAccount.value = null },
+})
 const proxyText = (a: Account) => a.proxy || '直连（不使用代理）'
 const resultTone = (a: Account) => jobTone(resultOf(a))
 </script>
@@ -86,7 +85,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
         <ZButton :type="section === 'accounts' ? 'primary' : 'default'" :variant="section === 'accounts' ? 'solid' : 'plain'" @click="section = 'accounts'"><template #icon><ListChecks :size="16" /></template>账号重新授权</ZButton>
         <ZButton :type="section === 'config' ? 'primary' : 'default'" :variant="section === 'config' ? 'solid' : 'plain'" @click="section = 'config'"><template #icon><Settings2 :size="16" /></template>参数配置</ZButton>
         <ZButton :type="section === 'import' ? 'primary' : 'default'" :variant="section === 'import' ? 'solid' : 'plain'" @click="section = 'import'"><template #icon><UserPlus :size="16" /></template>账号导入</ZButton>
-        <ZButton :type="section === 'email' ? 'primary' : 'default'" :variant="section === 'email' ? 'solid' : 'plain'" @click="section !== 'email' && openEmailChange('')"><template #icon><KeyRound :size="16" /></template>账户邮箱换绑</ZButton>
+        <ZButton :type="section === 'email' ? 'primary' : 'default'" :variant="section === 'email' ? 'solid' : 'plain'" @click="section = 'email'"><template #icon><KeyRound :size="16" /></template>账户邮箱换绑</ZButton>
       </nav>
       <ZSwitch class="master-switch" :model-value="enabled" :disabled="busy" :label="enabled ? '插件已开启' : '插件已关闭'" title="关闭后停止当前队列，并阻止新的重新授权任务" aria-label="插件总开关" @update:model-value="setEnabled" />
     </header>
@@ -105,7 +104,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
     <Notice v-if="section !== 'accounts' && error" tone="danger" role="alert">{{ error }}</Notice>
     <AutomationPage v-if="section === 'config'" :enabled="enabled" :accounts="accounts" @saved="load" />
     <ImportPage v-if="section === 'import'" :enabled="enabled" :jobs="jobs" @submitted="load" />
-    <EmailChangePage :source-email="sourceEmail" v-if="section === 'email'" :enabled="enabled" :jobs="jobs" />
+    <EmailChangePage v-if="section === 'email'" :enabled="enabled" :jobs="jobs" />
     <section v-show="section === 'accounts'" class="accounts-page" aria-label="账号重新授权列表">
       <div class="stats" role="group" aria-label="授权任务统计">
         <StatTile v-for="tile in tiles" :key="tile.key" :label="tile.label" :value="tile.value" :caption="tile.caption" :tone="tile.tone" :icon="tile.icon" :hint="tile.hint" :pressed="filter === tile.key" @select="showResults(tile.key)" />
@@ -164,7 +163,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
           </template>
           <template #actions="{ row }">
             <div class="account-actions">
-              <ZButton size="small" variant="plain" :disabled="!enabled || busy || !row.email || !!active" title="带入原邮箱，手动确认换绑" :aria-label="`换绑 ${row.email || row.name}`" @click="row.email && openEmailChange(row.email)"><template #icon><Mail :size="15" /></template><span class="action-label">换绑</span></ZButton>
+              <ZButton size="small" variant="plain" :disabled="!enabled || busy || !row.email" title="带入原邮箱，手动确认换绑" :aria-label="`换绑 ${row.email || row.name}`" @click="changeAccount = row"><template #icon><Mail :size="15" /></template><span class="action-label">换绑</span></ZButton>
               <ZButton v-if="ready(row)" size="small" variant="plain" :disabled="!enabled || busy" :title="canForce(row) ? '选择工作区' : '检测工作区'" :aria-label="`${canForce(row) ? '选择' : '检测'}工作区 ${row.email || row.name}`" @click="canForce(row) ? openForce(row) : detectWorkspaces(row)"><template #icon><Layers :size="15" /></template><span class="action-label">{{ canForce(row) ? '选择工作区' : '检测工作区' }}</span></ZButton>
               <ZButton v-if="canFreeFallback(row)" size="small" type="warning" title="退回 Free" :aria-label="`退回 Free ${row.email || row.name}`" :disabled="!enabled || busy" @click="openFreeFallback(row)"><template #icon><KeyRound :size="15" /></template><span class="action-label">退回 Free</span></ZButton>
               <ZButton v-else-if="isActive(jobOf(row))" size="small" :disabled="busy" title="取消该账号" :aria-label="`取消 ${row.email || row.name}`" @click="cancel(jobOf(row))"><template #icon><Square :size="14" /></template><span class="action-label">取消</span></ZButton>
@@ -177,6 +176,10 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
         <ZPagination v-model:current-page="page" v-model:page-size="pageSize" class="pager" :total="filtered.length" :page-sizes="[10, 20, 50, 100]" />
       </ZCard>
     </section>
+    <ZDialog v-model="showEmailChange" title="账户邮箱换绑" width="38rem" :close-on-click-modal="false">
+      <EmailChangePage v-if="changeAccount" :key="changeAccount.id" :source-account="changeAccount" @submitted="load" :enabled="enabled" :jobs="jobs" />
+      <template #footer><ZButton @click="showEmailChange = false">关闭窗口</ZButton></template>
+    </ZDialog>
     <ZDialog v-model="showLogs" title="任务详细日志" width="48rem"><JobLogs v-if="logJob" :job="logJob" expanded /><p v-else class="muted">该任务已不在最近记录中</p></ZDialog>
     <ZDialog v-model="showLogout" type="danger" title="确认退出所有登录" width="34rem" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
       <p>将退出以下 {{ logoutTargets.length }} 个账号在所有设备上的登录</p><ul class="targets"><li v-for="a in logoutTargets" :key="a.id">{{ a.email || a.name }}</li></ul>

@@ -12,7 +12,10 @@ data = json.loads(sys.stdin.readline())
 if "host" in data and "timeoutSeconds" in data:
     assert data["host"] == "mail.example"
     assert data["timeoutSeconds"] == 6
-    if "accessToken" in data:
+    if "login" in data:
+        assert data["login"] == {"email": "admin@mail.example", "password": " mail password ", "deviceName": "Example", "mfaCode": "123456"}
+        print(json.dumps({"domains": ["example.com"], "accessToken": "om_at_fixture"}))
+    elif "accessToken" in data:
         assert data["accessToken"] == "om_at_fixture"
         print(json.dumps({"domains": ["example.com"]}))
     else:
@@ -33,8 +36,12 @@ def managed_roundtrip():
 if data["email"].startswith(("managed-", "email_platform", "proxy_exact_binding")):
     managed_roundtrip()
 if data.get("mode") == "change_email":
-    assert data["proxy"] == ("cpr" if data["email"].startswith("email_platform") else "http://fixture:pass@127.0.0.1:21001")
-    assert data["newEmail"].endswith("@example.com")
+    if data["email"].startswith(("email_platform_source", "email_direct_source")):
+        assert data["proxy"] == ("cpr" if data["email"].startswith("email_platform") else "")
+        assert data["newEmail"] == data["email"].split("@")[0] + "@bb.com"
+    else:
+        assert data["proxy"] == ("cpr" if data["email"].startswith("email_platform") else "http://fixture:pass@127.0.0.1:21001")
+        assert data["newEmail"].endswith("@example.com")
     assert "fixture-password" in data["notes"]
     for stage in ['web_home', 'web_csrf', 'web_signin', 'password', 'mfa_issue', 'mfa_verify', 'web_callback', 'web_session', 'change_begin']:
         print(json.dumps({'event': 'diagnostic', 'entry': {'action': 'response', 'stage': stage, 'method': 'POST', 'httpStatus': 200, 'elapsedMs': 123, 'responseBytes': 512, 'raw': 'fixture-password GEZDGNBVGY3TQOJQ'}}), flush=True)
