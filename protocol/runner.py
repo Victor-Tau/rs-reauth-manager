@@ -112,7 +112,6 @@ def run(data):
     from fallback import WorkspaceUnavailable, personal_candidate, prepare_pkce, recover_free, recover_unbound_free, verify_free_tokens, workspace_choices
 
     target = str(data.get("accountId") or "")
-    changed_email_import = importing and bool(target) and data.get("changedEmailImport") is True
     forced = data.get("forceWorkspaceId")
     forced_free = data.get("forceFree") is True
     detect_workspaces = data.get("detectWorkspaces") is True
@@ -499,7 +498,7 @@ def run(data):
                 rows = snapshot.get("workspaces") if isinstance(snapshot.get("workspaces"), list) else []
                 row_ids = [w.get("id") for w in rows if isinstance(w, dict)]
                 oauth.trace('workspace_check', stage='workspace', count=len(row_ids), bound=oauth.bound_workspace, hasSession=bool(snapshot), targetListed=target in row_ids, defaultMatches=snapshot.get("workspace_id") == target, hasDefault=bool(snapshot.get("workspace_id")))
-            if not oauth.workspace_matches() and (not importing or changed_email_import) and not forced:
+            if not oauth.workspace_matches() and not importing and not forced:
                 session = oauth._decode_oauth_session_cookie() or {}
                 listed = [w.get("id") for w in session.get("workspaces", []) if isinstance(w, dict)] if isinstance(session.get("workspaces"), list) else []
                 if target in listed:
@@ -513,14 +512,10 @@ def run(data):
                         emit('error', **(oauth.failed_authorization or describe_failure(retry, attempt=oauth.last_attempt)), workspaces=oauth.available_workspaces())
                         return
             if not oauth.workspace_matches():
-                session = oauth._decode_oauth_session_cookie() or {}
-                has_workspace_metadata = bool(session.get("workspaces") or session.get("workspace_id") or oauth.workspace_candidates)
                 if importing:
-                    # CPR exchanges this callback and checks the new email, original user and
-                    # original workspace on the disabled record before applying any settings.
-                    if not changed_email_import or has_workspace_metadata:
-                        raise ValueError("workspace")
-                elif verifier is None or has_workspace_metadata:
+                    raise ValueError("workspace")
+                session = oauth._decode_oauth_session_cookie() or {}
+                if verifier is None or session.get("workspaces") or session.get("workspace_id") or oauth.workspace_candidates:
                     fallback(personal_candidate(session, target))
                     return
             if verifier is not None:

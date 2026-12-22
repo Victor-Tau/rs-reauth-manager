@@ -214,7 +214,8 @@ async function callback(meta, payload) {
       else {
         const flow = importFlows.get(data.flowId), id = `acct_import_${importFlows.size}`, a = make(id)
         if (flow.name.startsWith('email_platform_source')) {
-          a.userId = 'source-user'
+          a.userId = 'new-user'
+          a.accountId = 'new-workspace'
           a.quotaSettings = {}
           a.autoUseQuotaCredits = false
           assert.equal(data.settings.notes, '')
@@ -1057,6 +1058,38 @@ try {
   assert.deepEqual(source, original)
   const afterChange = { requestId: randomUUID(), changeRequestId: bound.requestId }
   assert.equal((await request('import', { ...afterChange, changeRequestId: randomUUID() })).status, 400)
+  // A previously uncertain completion without an account can be retried explicitly.
+  const uncertainChange = { ...afterChange, requestId: randomUUID() }
+  importCompleteFailure = true
+  assert.equal((await request('import', uncertainChange)).status, 200)
+  const uncertainChangeJob = await finishImport(uncertainChange.requestId)
+  assert.equal(uncertainChangeJob.status, 'review')
+  assert.match(uncertainChangeJob.message, /CPR 交换令牌并创建新账号/)
+  assert.equal(uncertainChangeJob.accountId, '')
+  importCompleteFailure = false
+  const unreportedAccount = make('unreported_changed_account')
+  unreportedAccount.email = bound.newEmail
+  accounts.push(unreportedAccount)
+  const beforeDuplicateEmail = starts.length
+  assert.equal((await request('import', { ...afterChange, requestId: randomUUID() })).status, 400)
+  assert.equal(starts.length, beforeDuplicateEmail)
+  accounts.pop()
+  // A partial creation cannot be submitted again while its new record exists.
+  const partialChange = { ...afterChange, requestId: randomUUID() }
+  importUpdateFailure = true
+  assert.equal((await request('import', partialChange)).status, 200)
+  const partialChangeJob = await finishImport(partialChange.requestId)
+  assert.equal(partialChangeJob.status, 'review')
+  assert.ok(partialChangeJob.accountId)
+  assert.equal(accounts.find(a => a.id === partialChangeJob.accountId).enabled, false)
+  importUpdateFailure = false
+  const beforeBlockedRetry = starts.length
+  assert.equal((await request('import', { ...afterChange, requestId: randomUUID() })).status, 400)
+  assert.equal(starts.length, beforeBlockedRetry)
+  // Simulate the administrator removing the incomplete new record after review.
+  accounts.splice(accounts.findIndex(a => a.id === partialChangeJob.accountId), 1)
+  revisions.delete(partialChangeJob.accountId)
+  accountProxies.delete(partialChangeJob.accountId)
   assert.equal((await request('import', afterChange)).status, 200)
   const migratedJob = await finishImport(afterChange.requestId)
   assert.equal(migratedJob.status, 'success', migratedJob.message)
@@ -1065,11 +1098,13 @@ try {
   assert.equal((await request('import', { ...afterChange, requestId: randomUUID() })).status, 200)
   assert.equal(starts.length, beforeRepeat)
   const migrated = accounts.find(a => a.id === migratedJob.accountId)
+  assert.equal(migrated.userId, 'new-user')
+  assert.equal(migrated.accountId, 'new-workspace')
   for (const key of ['quotaSettings', 'autoUseQuotaCredits', 'modelAccess', 'concurrencyLimit', 'weight', 'enabled', 'groups', 'outboundProxyEndpoint']) assert.deepEqual(migrated[key], original[key])
   assert.equal(migrated.notes, bound.newEmail + '----fixture-password----GEZDGNBVGY3TQOJQ')
   assert.equal(importTransports.get(migrated.id), 'prefer_websocket')
   assert.deepEqual(source, original)
-  check('Explicit post-change import inherits configuration and regenerates login notes from source account notes')
+  check('Post-change import uses a fresh workspace and user identity, inherits settings, and retries review only when no duplicate account exists')
   const directSource = proxyAccount('email_direct_source')
   directSource.outboundProxyEndpoint = null
   const directChange = { ...emailBody(directSource.id), proxyUrl: '', sourceAccount: { id: directSource.id, endpoint: '' }, newEmail: directSource.id + '@bb.com' }

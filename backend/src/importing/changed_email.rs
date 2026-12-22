@@ -51,9 +51,6 @@ async fn configuration(
         || !a["email"]
             .as_str()
             .is_some_and(|s| s.eq_ignore_ascii_case(old))
-        || !["userId", "accountId"]
-            .iter()
-            .all(|key| a[*key].as_str().is_some_and(|v| !v.is_empty()))
         || !a["quotaSettings"].is_object()
         || !a["autoUseQuotaCredits"].is_boolean()
         || a.get("concurrencyLimit").is_none()
@@ -75,7 +72,7 @@ async fn configuration(
         .unwrap_or(old);
     let (password, secret) = crate::login_from_notes(a)?;
     let snapshot = json!({
-        "id":id, "email":old, "workspace":a["accountId"], "user":a["userId"],
+        "id":id, "email":old,
         "name":replace_address(name, old, new), "platformIcon":a["platformIcon"],
         "transport":data["credentialConfiguration"]["transport"],
         "proxy":proxy, "endpoint":a["outboundProxyEndpoint"],
@@ -98,7 +95,7 @@ pub(super) async fn prepare(host: &HostClient, input: Request) -> Result<Import,
         password,
         totp_secret,
         name: source["name"].as_str().ok_or_else(invalid)?.into(),
-        workspace_id: source["workspace"].as_str().ok_or_else(invalid)?.into(),
+        workspace_id: String::new(),
         transport: source["transport"].as_str().ok_or_else(invalid)?.into(),
         outbound_proxy_id: source["proxy"]["id"].as_str().unwrap_or_default().into(),
         login_proxy_url: String::new(),
@@ -127,12 +124,8 @@ pub(super) async fn recheck(host: &HostClient, snapshot: &Value) -> Result<(), P
 }
 
 pub(super) fn verify_identity(source: &Value, a: &Value) -> Result<(), PluginFault> {
-    if !source.is_null()
-        && (a["id"] == source["id"]
-            || a["userId"] != source["user"]
-            || a["accountId"] != source["workspace"])
-    {
-        return Err(fault("导入账号与原用户或工作区不匹配"));
+    if !source.is_null() && a["id"] == source["id"] {
+        return Err(fault("CPR 返回原账号记录，无法作为新账号导入"));
     }
     Ok(())
 }
@@ -177,14 +170,10 @@ mod tests {
         );
     }
     #[test]
-    fn other_user_workspace_or_same_record_cannot_receive_settings() {
-        let source = json!({"id":"old","workspace":"w","user":"u"});
-        let a = json!({"id":"new","accountId":"w","userId":"u"});
+    fn new_record_can_have_a_different_workspace_and_user() {
+        let source = json!({"id":"old"});
+        let a = json!({"id":"new","accountId":"new-workspace","userId":"new-user"});
         assert!(verify_identity(&source, &a).is_ok());
-        for (key, value) in [("id", "old"), ("accountId", "x"), ("userId", "x")] {
-            let mut wrong = a.clone();
-            wrong[key] = json!(value);
-            assert!(verify_identity(&source, &wrong).is_err());
-        }
+        assert!(verify_identity(&source, &json!({"id":"old","accountId":"w","userId":"u"})).is_err());
     }
 }

@@ -160,51 +160,6 @@ class ProtocolTests(unittest.TestCase):
         self.run_login()
         self.assertEqual(self.messages[-1]["code"], "workspace")
 
-    def test_changed_email_import_defers_missing_workspace_metadata_to_cpr(self):
-        self.data.update(mode="import")
-        for cookie in [None, {}, {"workspaces": []}]:
-            with self.subTest(cookie=cookie):
-                OAuth.cookie = cookie
-                self.run_login()
-                self.assertEqual(self.messages[-1]["code"], "workspace")
-                self.data["changedEmailImport"] = True
-                self.run_login()
-                self.assertEqual(self.messages[-1]["event"], "complete")
-                del self.data["changedEmailImport"]
-
-    def test_changed_email_import_rejects_conflicting_workspace_metadata(self):
-        self.data.update(mode="import", changedEmailImport=True)
-        for cookie in [{"workspace_id": "other-workspace"}, {"workspaces": [{"id": "other-workspace"}]}]:
-            with self.subTest(cookie=cookie):
-                OAuth.cookie = cookie
-                self.run_login()
-                self.assertEqual(self.messages[-1]["code"], "workspace")
-
-    def test_changed_email_import_reselects_original_workspace_in_same_session(self):
-        self.data.update(mode="import", changedEmailImport=True)
-        OAuth.cookie = {"workspace_id": "other-workspace", "workspaces": [{"id": "other-workspace"}, {"id": "original-workspace"}]}
-        calls = []
-        original = OAuth.authorize_external_oauth_url
-
-        def authorize(oauth, *args, **kwargs):
-            calls.append(kwargs["mfa_client"] is None)
-            if calls[-1]:
-                self.assertEqual(oauth._extract_workspace_id_from_session(), "original-workspace")
-                oauth.bound_workspace = True
-            return original(oauth, *args, **kwargs)
-
-        with patch.object(OAuth, "authorize_external_oauth_url", authorize):
-            self.run_login()
-        self.assertEqual(calls, [False, True])
-        self.assertEqual(self.messages[-1]["event"], "complete")
-
-    def test_changed_email_import_rejects_mismatched_callback_state(self):
-        self.data.update(mode="import", changedEmailImport=True)
-        OAuth.cookie = {}
-        OAuth.result["state"] = "wrong"
-        with self.assertRaisesRegex(ValueError, "^state$"):
-            self.run_login()
-
     def test_import_and_reauth_preserve_explicit_direct_connection(self):
         self.data["proxy"] = ""
         def direct_chat(chat, **kwargs):
