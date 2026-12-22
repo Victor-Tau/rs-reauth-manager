@@ -12,7 +12,7 @@ export function installPreview() {
   let enabled = true
   const emailChanges: EmailChangeRecord[] = []
   const emailCredentials = new Map<string, string>()
-  let emailSuffix = ''
+  let emailSuffix = '', omniMailHost = ''
   let automation = defaultAutomation()
   let emailCodePolicy = 'wait'
   const scheduling = schedulingPolicy()
@@ -28,7 +28,8 @@ export function installPreview() {
     if (input.path === 'api/email-changes') return encode({ records: [...emailChanges].reverse() })
     if (input.path === 'api/email-settings') {
       if (input.method === 'POST') emailSuffix = normalizeEmailSuffix(body.emailSuffix)
-      return encode({ emailSuffix })
+      if (input.method === 'POST' && body.omniMailHost !== undefined) omniMailHost = body.omniMailHost
+      return encode({ emailSuffix, omniMailHost })
     }
     if (input.path === 'api/email-begin') {
       if (!enabled) throw new Error('插件已关闭')

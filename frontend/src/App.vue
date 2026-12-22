@@ -6,7 +6,7 @@ import AutomationPage from './components/AutomationPage.vue'
 import ImportPage from './components/ImportPage.vue'
 import EmailChangePage from './components/EmailChangePage.vue'
 import JobLogs from './components/JobLogs.vue'
-import { Search, RefreshCw, KeyRound, Square, X, LogOut, CircleCheck, ListChecks, Settings2, UserPlus, Inbox, Hourglass, CircleX, ShieldAlert, Layers } from '@lucide/vue'
+import { Search, RefreshCw, KeyRound, Square, X, LogOut, CircleCheck, ListChecks, Settings2, UserPlus, Inbox, Hourglass, CircleX, ShieldAlert, Layers, Mail } from '@lucide/vue'
 import { ZConfigProvider } from '@codex-proxy/ui/config-provider'
 import { zhHans } from '@codex-proxy/ui/locale'
 import { ZButton } from '@codex-proxy/ui/button'
@@ -53,7 +53,7 @@ async function submitReauthEmailCode() {
   }
 }
 const statusOptions = [{ value: 'all', label: '全部状态' }, { value: 'error', label: '账号异常' }, { value: 'ready', label: '可重新授权' }, { value: 'active', label: '处理中' }, { value: 'failed', label: '本次未完成' }, { value: 'success', label: '本次成功' }, { value: 'invalid', label: '备注待检查' }, { value: 'disabled', label: '已停用' }]
-const baseColumns: TableColumn<Account>[] = [{ key: 'select', label: '', width: 48 }, { key: 'identity', label: '账号', kind: 'identity', minWidth: 300 }, { key: 'status', label: '账号状态', width: 120 }, { key: 'credentials', label: '授权条件', minWidth: 210 }, { key: 'result', label: '最近操作', minWidth: 230 }, { key: 'actions', label: '操作', kind: 'actions', width: 352 }]
+const baseColumns: TableColumn<Account>[] = [{ key: 'select', label: '', width: 48 }, { key: 'identity', label: '账号', kind: 'identity', minWidth: 300 }, { key: 'status', label: '账号状态', width: 120 }, { key: 'credentials', label: '授权条件', minWidth: 210 }, { key: 'result', label: '最近操作', minWidth: 230 }, { key: 'actions', label: '操作', kind: 'actions', width: 428 }]
 const compactColumns = baseColumns.filter(column => ['select', 'identity', 'actions'].includes(column.key))
 const failedStates = ['failed', 'review', 'interrupted']
 const tiles = computed(() => [
@@ -67,7 +67,13 @@ let media: MediaQueryList | undefined
 function updateCompact() { compact.value = !!media?.matches }
 onMounted(() => { media = window.matchMedia('(max-width: 700px)'); updateCompact(); media.addEventListener('change', updateCompact) })
 onUnmounted(() => media?.removeEventListener('change', updateCompact))
-const columns = computed(() => compact.value ? compactColumns.map(column => column.key === 'actions' ? { ...column, width: 128 } : column.key === 'identity' ? { ...column, minWidth: 160 } : column) : baseColumns)
+const columns = computed(() => compact.value ? compactColumns.map(column => column.key === 'actions' ? { ...column, width: 152 } : column.key === 'identity' ? { ...column, minWidth: 140 } : column) : baseColumns)
+const sourceEmail = ref('')
+function openEmailChange(email: string) {
+  sourceEmail.value = email
+  section.value = 'email'
+  window.scrollTo(0, 0)
+}
 const proxyText = (a: Account) => a.proxy || '直连（不使用代理）'
 const resultTone = (a: Account) => jobTone(resultOf(a))
 </script>
@@ -80,7 +86,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
         <ZButton :type="section === 'accounts' ? 'primary' : 'default'" :variant="section === 'accounts' ? 'solid' : 'plain'" @click="section = 'accounts'"><template #icon><ListChecks :size="16" /></template>账号重新授权</ZButton>
         <ZButton :type="section === 'config' ? 'primary' : 'default'" :variant="section === 'config' ? 'solid' : 'plain'" @click="section = 'config'"><template #icon><Settings2 :size="16" /></template>参数配置</ZButton>
         <ZButton :type="section === 'import' ? 'primary' : 'default'" :variant="section === 'import' ? 'solid' : 'plain'" @click="section = 'import'"><template #icon><UserPlus :size="16" /></template>账号导入</ZButton>
-        <ZButton :type="section === 'email' ? 'primary' : 'default'" :variant="section === 'email' ? 'solid' : 'plain'" @click="section = 'email'"><template #icon><KeyRound :size="16" /></template>账户邮箱换绑</ZButton>
+        <ZButton :type="section === 'email' ? 'primary' : 'default'" :variant="section === 'email' ? 'solid' : 'plain'" @click="section !== 'email' && openEmailChange('')"><template #icon><KeyRound :size="16" /></template>账户邮箱换绑</ZButton>
       </nav>
       <ZSwitch class="master-switch" :model-value="enabled" :disabled="busy" :label="enabled ? '插件已开启' : '插件已关闭'" title="关闭后停止当前队列，并阻止新的重新授权任务" aria-label="插件总开关" @update:model-value="setEnabled" />
     </header>
@@ -99,7 +105,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
     <Notice v-if="section !== 'accounts' && error" tone="danger" role="alert">{{ error }}</Notice>
     <AutomationPage v-if="section === 'config'" :enabled="enabled" :accounts="accounts" @saved="load" />
     <ImportPage v-if="section === 'import'" :enabled="enabled" :jobs="jobs" @submitted="load" />
-    <EmailChangePage v-if="section === 'email'" :enabled="enabled" :jobs="jobs" />
+    <EmailChangePage :source-email="sourceEmail" v-if="section === 'email'" :enabled="enabled" :jobs="jobs" />
     <section v-show="section === 'accounts'" class="accounts-page" aria-label="账号重新授权列表">
       <div class="stats" role="group" aria-label="授权任务统计">
         <StatTile v-for="tile in tiles" :key="tile.key" :label="tile.label" :value="tile.value" :caption="tile.caption" :tone="tile.tone" :icon="tile.icon" :hint="tile.hint" :pressed="filter === tile.key" @select="showResults(tile.key)" />
@@ -158,6 +164,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
           </template>
           <template #actions="{ row }">
             <div class="account-actions">
+              <ZButton size="small" variant="plain" :disabled="!enabled || busy || !row.email || !!active" title="带入原邮箱，手动确认换绑" :aria-label="`换绑 ${row.email || row.name}`" @click="row.email && openEmailChange(row.email)"><template #icon><Mail :size="15" /></template><span class="action-label">换绑</span></ZButton>
               <ZButton v-if="ready(row)" size="small" variant="plain" :disabled="!enabled || busy" :title="canForce(row) ? '选择工作区' : '检测工作区'" :aria-label="`${canForce(row) ? '选择' : '检测'}工作区 ${row.email || row.name}`" @click="canForce(row) ? openForce(row) : detectWorkspaces(row)"><template #icon><Layers :size="15" /></template><span class="action-label">{{ canForce(row) ? '选择工作区' : '检测工作区' }}</span></ZButton>
               <ZButton v-if="canFreeFallback(row)" size="small" type="warning" title="退回 Free" :aria-label="`退回 Free ${row.email || row.name}`" :disabled="!enabled || busy" @click="openFreeFallback(row)"><template #icon><KeyRound :size="15" /></template><span class="action-label">退回 Free</span></ZButton>
               <ZButton v-else-if="isActive(jobOf(row))" size="small" :disabled="busy" title="取消该账号" :aria-label="`取消 ${row.email || row.name}`" @click="cancel(jobOf(row))"><template #icon><Square :size="14" /></template><span class="action-label">取消</span></ZButton>

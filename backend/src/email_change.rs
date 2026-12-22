@@ -102,6 +102,8 @@ async fn save(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     email_suffix: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    omni_mail_host: Option<String>,
 }
 fn normalize_suffix(value: &str) -> Result<String, PluginFault> {
     let suffix = value
@@ -157,6 +159,12 @@ pub async fn settings(host: &HostClient, payload: Option<&[u8]>) -> Result<Value
     let mut request: Settings =
         serde_json::from_slice(payload).map_err(|_| fault("邮箱后缀设置格式无效"))?;
     request.email_suffix = normalize_suffix(&request.email_suffix)?;
+    request.omni_mail_host = match request.omni_mail_host {
+        None => saved.omni_mail_host,
+        Some(host) if host.trim().is_empty() => None,
+        Some(host) if host.contains('@') => return Err(fault("请填写 OmniMail 站点域名")),
+        Some(host) => Some(normalize_suffix(&host).map_err(|_| fault("OmniMail 站点域名无效"))?),
+    };
     let reply = host.call("host.state.put", json!({"namespace":"reauth-manager","key":"email-settings","value":request,"expected_version":version}), vec![]).await.map_err(|e| e.into_plugin_fault())?;
     let _: StatePutResult =
         serde_json::from_value(reply.result).map_err(|_| fault("邮箱后缀设置保存失败"))?;

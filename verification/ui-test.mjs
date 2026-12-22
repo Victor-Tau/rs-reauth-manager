@@ -25,7 +25,7 @@ try {
       const scheduling = { enableAfterReauth: false, enableAfterLogoutReauth: false, enableAfterReviewReauth: false, enableAfterFreeFallback: false, enableAfterWorkspaceChange: false }
       const emailRecords = [], emailSecrets = new Map()
       window.__emailRecords = emailRecords
-      let emailSuffix = ''
+      let emailSuffix = '', omniMailHost = ''
       let automation = { enabled: false, intervalMinutes: 15, cooldownMinutes: 1440, retryCount: 0, allGroups: true, groupIds: [], includeUngrouped: true, statuses: ['error'], allPlans: true, plans: [], enabledOnly: true }
       const account = { id: 'fixture', name: 'fixture', email: 'fixture@example.com', enabled: true, planType: 'free', status: 'error', accessTokenExpiresAt: null, proxy: null, notesValid: true, groups: [{ id: 'g1', name: '测试组' }, { id: 'g2', name: '共享组' }] }
       const accounts = [account, { ...account, id: 'second', email: 'second@example.com', status: 'quota_paused', groups: [{ id: 'g2', name: '共享组' }] }, { ...account, id: 'ungrouped', email: 'ungrouped@example.com', groups: [] }]
@@ -39,7 +39,8 @@ try {
         else if (input.path === 'api/email-changes') result = { records: emailRecords }
         else if (input.path === 'api/email-settings') {
           if (input.method === 'POST') emailSuffix = data.emailSuffix
-          result = { emailSuffix }
+          if (input.method === 'POST' && data.omniMailHost !== undefined) omniMailHost = data.omniMailHost
+          result = { emailSuffix, omniMailHost }
         }
         else if (input.path === 'api/email-begin') {
           emailRecords.push({ requestId: data.requestId, email: data.email, newEmail: data.newEmail, status: 'running', step: 'email_code', message: '换绑验证码已发送，请输入新邮箱收到的验证码', createdAt: Date.now(), hasCredentials: false, logs: Array.from({ length: 60 }, (_, i) => ({ at: i + 1, message: `阶段 ${i} · 收到响应 · HTTP 200 · 耗时 ms 123` })) })
@@ -116,6 +117,12 @@ try {
       await page.close()
       continue
     }
+    await scope.getByRole('button', { name: '换绑 fixture@example.com', exact: true }).click()
+    await scope.getByText('一键换绑配置', { exact: true }).waitFor()
+    assert.equal(await scope.getByLabel('换绑原邮箱', { exact: true }).inputValue(), 'fixture@example.com')
+    assert.equal(await scope.getByLabel('换绑账号密码', { exact: true }).inputValue(), '')
+    assert.equal(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/email-begin').length), 0)
+    await scope.getByRole('button', { name: '账号重新授权', exact: true }).click()
     const directReauth = scope.getByRole('button', { name: '重新授权 fixture@example.com', exact: true })
     assert.equal(await directReauth.isEnabled(), true)
     await directReauth.click()
@@ -145,14 +152,14 @@ try {
       await scope.getByRole('option', { name: label, exact: true }).click()
     }
     await chooseGroup('测试组（1）')
-    assert.equal(await scope.getByText('fixture@example.com', { exact: true }).count(), 1)
-    assert.equal(await scope.getByText('second@example.com', { exact: true }).count(), 0)
+    assert.equal(await scope.locator('.accounts-page').getByText('fixture@example.com', { exact: true }).count(), 1)
+    assert.equal(await scope.locator('.accounts-page').getByText('second@example.com', { exact: true }).count(), 0)
     await chooseGroup('共享组（2）')
-    assert.equal(await scope.getByText('fixture@example.com', { exact: true }).count(), 1)
-    assert.equal(await scope.getByText('second@example.com', { exact: true }).count(), 1)
+    assert.equal(await scope.locator('.accounts-page').getByText('fixture@example.com', { exact: true }).count(), 1)
+    assert.equal(await scope.locator('.accounts-page').getByText('second@example.com', { exact: true }).count(), 1)
     await chooseGroup('未分组（1）')
-    assert.equal(await scope.getByText('ungrouped@example.com', { exact: true }).count(), 1)
-    assert.equal(await scope.getByText('fixture@example.com', { exact: true }).count(), 0)
+    assert.equal(await scope.locator('.accounts-page').getByText('ungrouped@example.com', { exact: true }).count(), 1)
+    assert.equal(await scope.locator('.accounts-page').getByText('fixture@example.com', { exact: true }).count(), 0)
     await chooseGroup('全部分组（3）')
     const logoutButton = scope.getByRole('button', { name: '退出所有登录 fixture@example.com', exact: true })
     await logoutButton.click()
@@ -168,7 +175,7 @@ try {
     assert.deepEqual(Object.keys(logoutBody).sort(), ['accountIds', 'confirmation', 'requestId'])
     const actionCell = logoutButton.locator('xpath=ancestor::td')
     const actions = actionCell.getByRole('button')
-    assert.equal(await actions.count(), 3)
+    assert.equal(await actions.count(), 4)
     const [cellBounds, ...actionBounds] = await Promise.all([actionCell.boundingBox(), ...(await actions.all()).map(action => action.boundingBox())])
     for (const action of actionBounds) {
       assert.ok(Math.abs(action.y + action.height / 2 - actionBounds[0].y - actionBounds[0].height / 2) < 2, 'Account actions must share a row')
@@ -225,9 +232,16 @@ try {
     }
     await saveRules(Object.keys(rules).filter(key => key !== 'enableAfterLogoutReauth'))
     console.log(`PASS group filters, logout confirmation and reauth scheduling configuration at ${width}px`)
+    await scope.getByLabel('收件域名', { exact: true }).fill('custom.example')
+    await scope.getByLabel('OmniMail 站点地址', { exact: true }).fill('https://MAIL.example/')
+    await scope.getByRole('button', { name: '保存邮箱配置' }).click()
+    await scope.getByText('邮箱配置已保存', { exact: true }).waitFor()
     await verifyImport(page, scope, child, width, errors)
     await scope.getByRole('button', { name: '账户邮箱换绑', exact: true }).click()
     await scope.getByRole('button', { name: '登录并发送换绑验证码', exact: true }).waitFor({ state: 'visible' })
+    assert.equal(await scope.getByLabel('换绑原邮箱', { exact: true }).inputValue(), '')
+    await scope.getByText(/OmniMail 站点.*mail.example/).waitFor()
+    assert.equal(await scope.getByLabel('换绑邮箱后缀', { exact: true }).inputValue(), 'custom.example')
     await scope.getByLabel('换绑邮箱后缀', { exact: true }).fill(' @BB.COM ')
     await scope.getByRole('button', { name: '保存邮箱后缀', exact: true }).click()
     await scope.getByText('邮箱后缀已保存为 bb.com', { exact: true }).waitFor()

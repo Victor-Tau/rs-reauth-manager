@@ -16,8 +16,10 @@ import { displayTime, isActive } from '../format'
 import { emailWithSuffix, normalizeEmailSuffix } from '../utilities/emailSuffix'
 
 const proxyAuth = ref<InstanceType<typeof ProxyAuthFields> | null>(null)
-const props = defineProps<{ enabled: boolean; jobs: Job[] }>()
-const email = ref(''), password = ref(''), secret = ref(''), newEmail = ref(''), proxy = ref(''), code = ref('')
+const props = defineProps<{ enabled: boolean; jobs: Job[]; sourceEmail: string }>()
+const omniMailHost = ref('')
+const configPanel = ref<HTMLElement | null>(null)
+const email = ref(props.sourceEmail), password = ref(''), secret = ref(''), newEmail = ref(''), proxy = ref(''), code = ref('')
 const proxies = ref<ImportProxy[]>([]), proxyMode = ref(''), optionsLoaded = ref(false)
 const selectedProxy = computed(() => proxies.value.find(p => p.id === proxyMode.value))
 const proxyOptions = computed(() => [{ value: '', label: '直连' }, { value: 'manual', label: '手动输入代理' }, ...proxies.value.filter(p => p.enabled).map(p => ({ value: p.id, label: `${p.name} · ${p.endpoint}` }))])
@@ -69,6 +71,7 @@ async function refresh() {
       const settings = await api.emailSettings()
       if (disposed) return
       suffix.value = savedSuffix.value = settings.emailSuffix
+      omniMailHost.value = settings.omniMailHost || ''
       settingsLoaded.value = true
     }
     if (!optionsLoaded.value) {
@@ -159,19 +162,12 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
     <Notice v-if="queueActive" tone="info">授权队列正在处理，请等待队列结束后发起换绑</Notice>
     <div class="email-layout">
     <div class="email-form-column">
-    <ZCard as="div" class="settings-card" title="新邮箱后缀">
-      <div class="settings-fields">
-        <label class="field-label">换绑后缀<ZInput v-model="suffix" :maxlength="254" :disabled="busy || !settingsLoaded" placeholder="例如 bb.com，留空可取消自动填写" aria-label="换绑邮箱后缀" /><small>保留原邮箱 @ 前的部分，自动生成新邮箱，生成后仍可手动修改</small></label>
-        <p v-if="suffixPreview" class="muted">预览：{{ email || 'abc@icloud.com' }} → {{ suffixPreview }}</p>
-        <div class="form-actions"><ZButton :loading="busy" :disabled="busy || !settingsLoaded" @click="saveSuffix">保存邮箱后缀</ZButton><span class="muted">{{ suffix !== savedSuffix ? '后缀尚未保存' : savedSuffix ? `已保存：${savedSuffix}` : '未设置自动换绑后缀' }}</span></div>
-        <Notice v-if="suffixMessage" tone="success" role="status">{{ suffixMessage }}</Notice>
-      </div>
-    </ZCard>
     <ZCard v-if="active" as="div" class="settings-card" title="当前换绑会话">
       <div class="settings-fields">
         <p>{{ active.email }} → {{ active.newEmail }}</p>
         <Notice :tone="active.status === 'verifying' ? 'warning' : 'info'" role="status">{{ active.message }}</Notice>
         <form v-if="waiting" autocomplete="off" @submit.prevent="confirmCode">
+          <p v-if="omniMailHost" class="muted">请在 OmniMail 收件箱查看验证码　https://{{ omniMailHost }}</p>
           <label class="field-label">新邮箱换绑验证码<ZInput v-model="code" :maxlength="6" autocomplete="one-time-code" inputmode="numeric" :disabled="busy || !props.enabled" aria-label="邮箱验证码" /></label>
           <ZButton type="primary" :disabled="busy || !props.enabled" :loading="busy" @click="confirmCode">确认换绑并保存资料</ZButton>
         </form>
@@ -182,6 +178,10 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
       <fieldset class="settings-fields" :disabled="busy || !ready || !props.enabled">
         <ZCard as="div" class="settings-card" title="登录资料">
           <div class="settings-fields">
+            <div class="form-actions">
+              <span class="muted">{{ savedSuffix ? `已保存后缀：@${savedSuffix}` : '未设置邮箱后缀，可手动填写新邮箱' }}</span>
+              <ZButton size="small" @click.prevent="configPanel?.scrollIntoView({ block: 'center' })">设置换绑后缀</ZButton>
+            </div>
             <label class="field-label">粘贴登录资料<ZInput :model-value="''" type="password" autocomplete="new-password" placeholder="原邮箱----密码----2FA 密钥" aria-label="粘贴换绑登录资料" @paste.prevent="paste" /></label>
             <div class="form-grid">
               <label class="field-label">原邮箱<ZInput v-model="email" type="email" :maxlength="254" aria-label="换绑原邮箱" @paste="paste" /></label>
@@ -235,6 +235,18 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
           </div>
         </div>
       </ZCard>
+      <div ref="configPanel" class="email-config">
+        <ZCard as="div" class="settings-card" title="一键换绑配置">
+          <div class="settings-fields">
+            <p class="muted">从账号重新授权页点击“换绑”会带入原邮箱。保存后缀后可自动生成目标地址，仍需手动登录并输入验证码。换绑成功后请在账号导入页手动导入，原账号及其配置将保留。</p>
+            <p v-if="omniMailHost" class="muted">OmniMail 站点　https://{{ omniMailHost }}（在参数配置中修改）</p>
+            <label class="field-label">换绑后缀<ZInput v-model="suffix" :maxlength="254" :disabled="busy || !settingsLoaded" placeholder="例如 bb.com，留空可取消自动填写" aria-label="换绑邮箱后缀" /><small>保留原邮箱 @ 前的部分，自动生成新邮箱，生成后仍可手动修改</small></label>
+            <p v-if="suffixPreview" class="muted">预览：{{ email || 'abc@icloud.com' }} → {{ suffixPreview }}</p>
+            <div class="form-actions"><ZButton :loading="busy" :disabled="busy || !settingsLoaded" @click="saveSuffix">保存邮箱后缀</ZButton><span class="muted">{{ suffix !== savedSuffix ? '后缀尚未保存' : savedSuffix ? `已保存：${savedSuffix}` : '未设置自动换绑后缀' }}</span></div>
+            <Notice v-if="suffixMessage" tone="success" role="status">{{ suffixMessage }}</Notice>
+          </div>
+        </ZCard>
+      </div>
     </aside>
     </div>
     <ZDialog v-model="showDelete" title="删除换绑记录" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
@@ -247,6 +259,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
 <style scoped>
 .email-layout { display: grid; grid-template-columns: minmax(0, 620px) minmax(300px, 430px); gap: 20px; align-items: start; }
 .email-form-column, .email-side-column { display: grid; gap: 20px; min-width: 0; }
+.email-config { min-width: 0; overflow-wrap: anywhere; }
 .email-panel { min-width: 0; overflow: hidden; }
 .email-panel-body { height: 390px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .email-panel-scroll { min-height: 0; overflow: auto; flex: 1; overflow-wrap: anywhere; scrollbar-gutter: stable; }

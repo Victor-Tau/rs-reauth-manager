@@ -4,7 +4,7 @@ import { parseAccounts, parseConfig, parseJobs, parseTick, parseOptions, parseEm
 
 export const api = {
   emailSettings: () => request('GET', 'api/email-settings').then(parseEmailSettings),
-  saveEmailSettings: (emailSuffix: string) => request('POST', 'api/email-settings', { emailSuffix }).then(parseEmailSettings),
+  saveEmailSettings: (emailSuffix: string, omniMailHost?: string) => request('POST', 'api/email-settings', { emailSuffix, omniMailHost }).then(parseEmailSettings),
   emailChanges: () => request('GET', 'api/email-changes').then(parseEmailChanges),
   emailBegin: (input: EmailChangeRequest) => request('POST', 'api/email-begin', input).then(parseEmailChanges),
   emailCode: (requestId: string, code: string) => request('POST', 'api/email-code', { requestId, code }).then(parseEmailChanges),

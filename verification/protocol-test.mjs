@@ -952,6 +952,11 @@ try {
   check('Logout intent blocks automatic relogin, including disabled-account scans and plugin restart')
 
   assert.deepEqual((await request('email-settings')).value, { emailSuffix: '' })
+  assert.equal((await request('email-settings', { emailSuffix: '', omniMailHost: 'user@mail.example' })).status, 400)
+  const mailSettings = { emailSuffix: 'custom.example', omniMailHost: 'mail.example' }
+  assert.deepEqual((await request('email-settings', mailSettings)).value, mailSettings)
+  assert.deepEqual((await request('email-settings', { emailSuffix: '' })).value, { ...mailSettings, emailSuffix: '' })
+  assert.deepEqual((await request('email-settings', { emailSuffix: '', omniMailHost: '' })).value, { emailSuffix: '' })
   const beforeSettings = records.get('email-settings')
   for (const value of ['abc@bb.com', 'https://bb.com', 'bb.com/path', 'bb..com', '-bb.com', 'bb.\ncom']) {
     assert.equal((await request('email-settings', { emailSuffix: value })).status, 400)
