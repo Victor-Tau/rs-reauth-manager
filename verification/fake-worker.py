@@ -89,6 +89,12 @@ assert "----" in data["notes"]
 assert data["email"] in data["notes"]
 assert data["authorizationUrl"].startswith("https://chatgpt.com/codex/desktop-auth?")
 assert authorization(data["authorizationUrl"])[1] == "fixture"
+if data.get("mode") == "import":
+    if data["email"] == "email_platform_source@bb.com":
+        assert data["changedEmailImport"] is True
+        assert data["accountId"] == "original-workspace"
+    else:
+        assert "changedEmailImport" not in data
 print(json.dumps({"event": "step", "step": "login"}), flush=True)
 for _ in range(160 if data['email'].startswith('diagnostic_unsafe') else 1):
     print(json.dumps({'event':'diagnostic', 'entry':{'action':'response','stage':'consent','method':'GET','httpStatus':200,'elapsedMs':123,'pageType':'consent','rawResponse':'fixture-password fallback-private-rt','url':'private-host'}}), flush=True)

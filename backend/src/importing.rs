@@ -260,7 +260,10 @@ async fn launch(
         .as_str()
         .ok_or_else(|| fault("CPR 授权流程无效"))?
         .to_owned();
-    let input = json!({"mode":"import","manualPhone":true,"notes":notes,"email":request.email,"authorizationUrl":start["authorizationUrl"],"accountId":request.workspace_id});
+    let mut input = json!({"mode":"import","manualPhone":true,"notes":notes,"email":request.email,"authorizationUrl":start["authorizationUrl"],"accountId":request.workspace_id});
+    if !request.source.is_null() {
+        input["changedEmailImport"] = json!(true);
+    }
     let snapshot = json!({"source":request.source,"email":request.email,"settings":request.settings,"transport":request.transport,"proxy":proxy_snapshot});
     runtime.start(input, proxy, flow, snapshot, id).await
 }
@@ -430,10 +433,12 @@ pub async fn submit_batch(
 pub async fn finish(host: &HostClient, job: &mut Job, current: &Worker, output: &Value) {
     if output["event"] != "complete" {
         if output["code"] == "workspace" {
-            job.finish(
-                "failed",
-                "工作区选择或授权校验失败，请核对后指定工作区 ID 重新导入",
-            );
+            let message = if current.snapshot["source"].is_null() {
+                "工作区选择或授权校验失败，请核对后指定工作区 ID 重新导入"
+            } else {
+                "换绑后的授权未能绑定原工作区，请核对新邮箱在原工作区的访问权限后重试导入"
+            };
+            job.finish("failed", message);
             job.step = "workspace".into();
             job.workspace_choices = crate::workspace_choices(output);
             return;
