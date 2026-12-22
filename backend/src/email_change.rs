@@ -246,7 +246,7 @@ pub async fn list(host: &HostClient) -> Result<Value, PluginFault> {
 pub(crate) async fn import_source(
     host: &HostClient,
     change_id: &str,
-) -> Result<(String, String, String), PluginFault> {
+) -> Result<(String, String, String, Option<String>), PluginFault> {
     let record = load(host)
         .await?
         .0
@@ -256,7 +256,7 @@ pub(crate) async fn import_source(
     let id = record
         .source_account_id
         .ok_or_else(|| fault("换绑记录没有关联原账号"))?;
-    Ok((id, record.email, record.new_email))
+    Ok((id, record.email, record.new_email, record.credentials))
 }
 
 fn valid_email(value: &str) -> bool {

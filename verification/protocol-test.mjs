@@ -206,19 +206,40 @@ async function callback(meta, payload) {
     else if (url.pathname === '/api/admin/accounts/update') {
       importUpdates.push(structuredClone(data)); const a = accounts.find(a => a.id === data.accountId); assert.ok(a)
       if (importUpdateFailure) { status = 502; code = 50201; dataReply = null }
-      else { for (const k of ['notes', 'enabled', 'concurrencyLimit', 'weight', 'modelAccess']) a[k] = structuredClone(data[k]); a.groups = groups.filter(g => data.groupIds.includes(g.id)); importTransports.set(a.id, data.connection.transport); dataReply = {} }
+      else {
+        for (const k of ['notes', 'enabled', 'concurrencyLimit', 'weight', 'modelAccess', 'name', 'platformIcon']) {
+          if (k in data) a[k] = structuredClone(data[k])
+        }
+        a.groups = groups.filter(g => data.groupIds.includes(g.id))
+        if (data.connection) importTransports.set(a.id, data.connection.transport)
+        dataReply = {}
+      }
     }
     else if (url.pathname === '/api/admin/accounts/oauth/complete' && importFlows.has(data.flowId)) {
       assert.equal(data.provider, 'openai'); assert.equal(data.settings.enabled, false); completes.push(structuredClone(data))
       if (importCompleteFailure) { status = 502; code = 50201; dataReply = null }
-      else {
+      else if (importFlows.get(data.flowId).name === 'email_platform_source_merge@bb.com') {
+        // CPR upserts on (provider, upstream user, upstream workspace) before the plugin reads the result.
+        const a = accounts.find(a => a.id === 'email_platform_source_merge')
+        assert.equal(data.settings.notes, null)
+        assert.deepEqual(data.settings.groupIds, a.groups.map(g => g.id))
+        for (const field of ['platformIcon', 'weight', 'concurrencyLimit', 'modelAccess']) {
+          assert.deepEqual(data.settings[field], a[field])
+        }
+        a.name = data.settings.name
+        a.email = importFlows.get(data.flowId).name
+        a.enabled = data.settings.enabled
+        revisions.set(a.id, revisions.get(a.id) + 1)
+        dataReply = { accountId: a.id }
+        status = 201
+      } else {
         const flow = importFlows.get(data.flowId), id = `acct_import_${importFlows.size}`, a = make(id)
         if (flow.name.startsWith('email_platform_source')) {
           a.userId = 'new-user'
           a.accountId = 'new-workspace'
           a.quotaSettings = {}
           a.autoUseQuotaCredits = false
-          assert.equal(data.settings.notes, '')
+          assert.equal(data.settings.notes, null)
         }
         a.email = flow.name; a.name = flow.name; a.enabled = false; a.status = 'normal'; a.planType = 'free'
         a.notes = data.settings.notes; a.weight = data.settings.weight; a.concurrencyLimit = data.settings.concurrencyLimit; a.modelAccess = structuredClone(data.settings.modelAccess); a.groups = groups.filter(g => data.settings.groupIds.includes(g.id))
@@ -1064,7 +1085,7 @@ try {
   assert.equal((await request('import', uncertainChange)).status, 200)
   const uncertainChangeJob = await finishImport(uncertainChange.requestId)
   assert.equal(uncertainChangeJob.status, 'review')
-  assert.match(uncertainChangeJob.message, /CPR 交换令牌并创建新账号/)
+  assert.match(uncertainChangeJob.message, /CPR 交换令牌并导入账号/)
   assert.equal(uncertainChangeJob.accountId, '')
   importCompleteFailure = false
   const unreportedAccount = make('unreported_changed_account')
@@ -1105,6 +1126,48 @@ try {
   assert.equal(importTransports.get(migrated.id), 'prefer_websocket')
   assert.deepEqual(source, original)
   check('Post-change import uses a fresh workspace and user identity, inherits settings, and retries review only when no duplicate account exists')
+  const merged = proxyAccount('email_platform_source_merge')
+  Object.assign(merged, { name: merged.email, userId: 'same-user', platformIcon: 'icon', weight: 37, concurrencyLimit: 4,
+    modelAccess: { mode: 'all', models: [] }, quotaSettings: {}, autoUseQuotaCredits: false })
+  const mergeChange = { ...emailBody(merged.id), proxyUrl: '', sourceAccount: { id: merged.id, endpoint: merged.outboundProxyEndpoint }, newEmail: merged.id + '@bb.com' }
+  assert.equal((await request('email-begin', mergeChange)).status, 200)
+  await emailWait(mergeChange.requestId, r => r.step === 'email_code')
+  assert.equal((await request('email-code', { requestId: mergeChange.requestId, code: '445566' })).status, 200)
+  await emailWait(mergeChange.requestId, r => r.status === 'success')
+  const mergeImport = { requestId: randomUUID(), changeRequestId: mergeChange.requestId }
+  const expectedMerged = { ...structuredClone(merged), name: mergeChange.newEmail, email: mergeChange.newEmail, notes: mergeChange.newEmail + '----fixture-password----GEZDGNBVGY3TQOJQ' }
+  const countBeforeMerge = accounts.length
+  assert.equal((await request('import', mergeImport)).status, 200)
+  const mergedJob = await finishImport(mergeImport.requestId)
+  assert.equal(mergedJob.status, 'success', mergedJob.message)
+  assert.equal(mergedJob.accountId, merged.id)
+  assert.equal(accounts.length, countBeforeMerge)
+  assert.deepEqual(merged, expectedMerged)
+  check('An OAuth import that updates the same CPR row retains settings and verifies the new email and login notes')
+
+  // Reproduce a v0.14.47 review with an already committed OAuth result and missing notes.
+  const legacy = job(merged.id)
+  legacy.status = legacy.step = 'review'
+  const repair = { ...mergeImport, requestId: randomUUID(), repairJobId: legacy.requestId }
+  const startsBeforeRepair = starts.length
+  const updatesBeforeRepair = importUpdates.length
+  Object.assign(merged, { enabled: false, weight: 1, concurrencyLimit: null, groups: [], platformIcon: null, notes: 'manual notes' })
+  assert.equal((await request('import', repair)).status, 400)
+  merged.notes = ''
+  merged.email = 'unrelated@example.com'
+  assert.equal((await request('import', repair)).status, 400)
+  merged.email = mergeChange.newEmail
+  assert.equal((await request('import', { ...repair, repairJobId: migratedJob.requestId })).status, 400)
+  assert.equal(importUpdates.length, updatesBeforeRepair)
+  const expectedRepair = { ...structuredClone(merged), notes: expectedMerged.notes }
+  assert.equal((await request('import', repair)).status, 200)
+  assert.equal(job(merged.id).status, 'success')
+  assert.deepEqual(merged, expectedRepair)
+  assert.equal((await request('import', repair)).status, 200)
+  assert.equal(importUpdates.length, updatesBeforeRepair + 1)
+  assert.equal(starts.length, startsBeforeRepair)
+  assert.doesNotMatch(JSON.stringify(job(merged.id)), /fixture-password|GEZDGNBV/)
+  check('Legacy same-row review restores missing notes once with no OAuth replay or scheduling changes')
   const directSource = proxyAccount('email_direct_source')
   directSource.outboundProxyEndpoint = null
   const directChange = { ...emailBody(directSource.id), proxyUrl: '', sourceAccount: { id: directSource.id, endpoint: '' }, newEmail: directSource.id + '@bb.com' }

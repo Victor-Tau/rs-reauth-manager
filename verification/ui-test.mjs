@@ -85,7 +85,17 @@ try {
         else if (input.path === 'api/options') result = { groups: [{ id: 'g1', name: '测试组' }], proxies: [{ id: 'p1', name: '测试代理', endpoint: 'http://127.0.0.1:21001', enabled: true, hasAuthentication: true, accountCount: 0 }] }
         else if (input.path === 'api/import' && data.changeRequestId) {
           const change = emailRecords.find(r => r.requestId === data.changeRequestId && r.status === 'success')
-          jobs.push({ requestId: data.requestId + ':import', changeRequestId: data.changeRequestId, label: change.newEmail, accountId: 'new-account', kind: 'import', status: 'success', step: 'success', message: '已核对导入配置', startedAt: Date.now(), finishedAt: Date.now() })
+          if (data.repairJobId) {
+            const pending = jobs.find(j => j.requestId === data.repairJobId && j.status === 'review')
+            Object.assign(pending, { status: 'success', step: 'success', message: '已核对登录备注' })
+            account.notesValid = true
+          } else if (window.__legacyMerge) {
+            account.email = change.newEmail
+            account.notesValid = false
+            jobs.push({ requestId: data.requestId + ':import', changeRequestId: data.changeRequestId, label: change.newEmail, accountId: account.id, kind: 'import', status: 'review', step: 'review', message: '确认 CPR 创建了独立的新账号记录失败', startedAt: Date.now(), finishedAt: Date.now() })
+          } else {
+            jobs.push({ requestId: data.requestId + ':import', changeRequestId: data.changeRequestId, label: change.newEmail, accountId: 'new-account', kind: 'import', status: 'success', step: 'success', message: '已核对导入配置', startedAt: Date.now(), finishedAt: Date.now() })
+          }
           result = { jobs }
         }
         else if (input.path === 'api/import') {
@@ -405,10 +415,20 @@ try {
     await changeDialog.getByRole('button', { name: '确认换绑并保存资料' }).click()
     await changeDialog.getByText('换绑成功', { exact: true }).waitFor()
     assert.equal(await changeDialog.locator('input[type=password]').count(), 0)
+    if (width === 390) await child.evaluate(() => { window.__legacyMerge = true })
     await changeDialog.getByRole('button', { name: '确认导入并同步配置' }).click()
-    await changeDialog.getByText(/已核对导入配置/).waitFor()
+    await changeDialog.getByText(width === 390 ? /独立的新账号记录失败/ : /已核对导入配置/).waitFor()
     const imported = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/import').at(-1).body))
     assert.deepEqual(Object.keys(imported).sort(), ['changeRequestId', 'requestId'])
+    if (width === 390) {
+      await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
+      await changeDialog.waitFor({ state: 'hidden' })
+      await scope.getByRole('button', { name: '换绑 fixture@mail.example', exact: true }).click()
+      await changeDialog.getByRole('button', { name: '核对新邮箱并补写登录备注' }).click()
+      await changeDialog.getByText(/已核对登录备注/).waitFor()
+      const repair = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/import').at(-1).body))
+      assert.equal(repair.repairJobId, imported.requestId + ':import')
+    }
     await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
     await changeDialog.waitFor({ state: 'hidden' })
     assert.equal(await search.inputValue(), 'fixture')

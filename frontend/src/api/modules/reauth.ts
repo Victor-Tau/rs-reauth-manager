@@ -36,8 +36,8 @@ export const api = {
   setConfig: (enabled: boolean, automation?: AutomationConfig, policy?: Partial<SchedulingPolicy> & { emailCodePolicy?: EmailCodePolicy }) => request('POST', 'api/config', { enabled, ...policy, ...(automation ? { automation } : {}) }).then(parseConfig),
   options: () => request('GET', 'api/options').then(parseOptions),
   importAccount: (input: ImportRequest) => request('POST', 'api/import', input).then(parseJobs),
-  importChangedEmail: (requestId: string, changeRequestId: string) =>
-    request('POST', 'api/import', { requestId, changeRequestId }).then(parseJobs),
+  importChangedEmail: (requestId: string, changeRequestId: string, repairJobId?: string) =>
+    request('POST', 'api/import', { requestId, changeRequestId, repairJobId }).then(parseJobs),
   importPhone: (requestId: string, action: 'send' | 'verify', value: string, attempt?: number) => request('POST', 'api/import-phone', { requestId, action, value, attempt }).then(parseTick),
   importBatch: (requestId: string, accounts: ImportRequest[]) => request('POST', 'api/import-batch', { requestId, accounts }).then(parseJobs),
   accounts: () => request('GET', 'api/accounts').then(parseAccounts),

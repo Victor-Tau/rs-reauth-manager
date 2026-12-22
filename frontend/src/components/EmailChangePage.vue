@@ -51,10 +51,17 @@ const trackedId = ref('')
 const session = computed(() => records.value.find(r => ['running', 'verifying'].includes(r.status)))
 const matchesSource = (record: EmailChangeRecord) =>
   record.sourceAccountId === props.sourceAccount?.id && record.email.toLowerCase() === email.value.toLowerCase()
+function pendingRepair(record: EmailChangeRecord) {
+  if (record.status !== 'success' || record.sourceAccountId !== props.sourceAccount?.id ||
+      record.newEmail.toLowerCase() !== email.value.toLowerCase()) return false
+  const job = [...props.jobs].reverse().find(j => j.kind === 'import' && j.changeRequestId === record.requestId)
+  return job?.accountId === record.sourceAccountId && job?.status === 'review'
+}
 const active = computed(() => !props.sourceAccount || (session.value && matchesSource(session.value)) ? session.value : undefined)
 const otherSession = computed(() => !!session.value && !active.value)
 const result = computed(() => props.sourceAccount && !active.value
-  ? records.value.find(r => matchesSource(r) && (r.requestId === trackedId.value || ['success', 'review'].includes(r.status)))
+  ? records.value.find(r => r.requestId === trackedId.value || pendingRepair(r) ||
+    (matchesSource(r) && ['success', 'review'].includes(r.status)))
   : undefined)
 const progressRecord = computed(() => active.value || result.value)
 const logPanel = ref<HTMLElement | null>(null)
@@ -153,6 +160,7 @@ async function refresh() {
     const data = await api.emailChanges()
     if (!disposed && started === revision) {
       records.value = data.records
+      if (props.sourceAccount && result.value && pendingRepair(result.value)) trackedId.value = result.value.requestId
       ready.value = true
       syncError.value = ''
     }
@@ -309,7 +317,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
             <label v-else class="field-label">IP 代理<ZSelect v-model="proxyMode" :options="proxyOptions" :disabled="!optionsLoaded" aria-label="换绑代理选择" /><small>可选择平台中已启用的代理，整个登录与换绑会话使用同一代理</small></label>
             <label v-if="proxyMode === 'manual'" class="field-label">IP 代理<ZInput v-model="proxy" type="password" autocomplete="new-password" placeholder="http://用户:密码@IP:端口 或 socks5://IP:端口" aria-label="换绑 IP 代理" /><small>手动代理须填写完整地址</small></label>
             <ProxyAuthFields v-if="selectedProxy?.hasAuthentication" :key="selectedProxy.id + selectedProxy.endpoint" ref="proxyAuth" :proxy="selectedProxy" />
-            <Notice v-if="sourceAccount" tone="info">登录时自动从原账号备注读取密码和 2FA 密钥，换绑成功后可在此窗口确认导入新账号，原账号及配置保留</Notice>
+            <Notice v-if="sourceAccount" tone="info">登录时自动从原账号备注读取密码和 2FA 密钥，换绑成功后可在此窗口确认导入。同一用户和工作区会由 CPR 更新原账号。</Notice>
             <Notice v-else tone="info">换绑成功后，插件私有记录保存 新邮箱----原密码----原2FA密钥，可在“账户邮箱换绑”页的“保存资料”中查看并复制，确认结果不确定时保留待核对资料，密码和 2FA 密钥沿用原值</Notice>
             <p v-if="!sourceAccount" class="muted">此页面可处理尚未导入 CPR 的账户，已有 CPR 账户的备注与 OAuth 授权需在换绑后另行更新</p>
             <div class="form-actions"><ZButton type="primary" :loading="busy" :disabled="busy || !ready || !props.enabled || queueActive" @click="submit">登录并发送换绑验证码</ZButton></div>
