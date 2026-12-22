@@ -109,3 +109,31 @@ class OmniMailTests(unittest.TestCase):
             conn.connect()
             connect.assert_called_once_with(("1.1.1.1", 443), 5)
             context.wrap_socket.assert_called_once_with(connect.return_value.__enter__.return_value, server_hostname="mail.example")
+
+    def test_mailbox_matches_only_recent_target_and_unique_code(self):
+        params = self.params | {"accessToken": self.token, "mailbox": "a+tag@example.com", "since": 1000000}
+        row = {"id": "msg_1", "mailboxAddress": params["mailbox"], "date": 1001000,
+               "senderAddress": "noreply@tm.openai.com", "subject": "Your verification code", "preview": "012345"}
+        with patch.object(omnimail.time, "time", return_value=1002), patch.object(omnimail, "request") as get:
+            for change in [{"mailboxAddress": "a@example.com"}, {"date": 999000},
+                           {"senderAddress": "name@fakeopenai.com"}, {"preview": "123456 654321"}]:
+                get.return_value = {"messages": [row | change]}
+                self.assertEqual(omnimail.run(params), {"code": ""})
+            get.return_value = {"messages": [row]}
+            self.assertEqual(omnimail.run(params), {"code": "012345"})
+            get.assert_called_with(params, "/api/messages?folder=inbox&mailbox=a%2Btag%40example.com&limit=30", token=self.token)
+            get.side_effect = [{"messages": [row | {"preview": ""}]},
+                               {"message": {"mailboxAddress": params["mailbox"], "text": "code 112233"}}]
+            self.assertEqual(omnimail.run(params), {"code": "112233"})
+
+    def test_retained_session_and_rotation(self):
+        issued = {"accessToken": self.token, "refreshToken": "om_rt_fixture"}
+        with patch.object(omnimail, "request") as send:
+            send.side_effect = [issued, {"domains": []}, issued, {"ok": True}]
+            result = omnimail.run(self.params | {"remember": True, "login": {"email": "a@example.com"}})
+            self.assertEqual(result, {"domains": []} | issued)
+            params = self.params | {"refreshToken": issued["refreshToken"]}
+            self.assertEqual(omnimail.run(params), issued)
+            self.assertEqual(omnimail.run(params | {"revoke": True}), {"ok": True})
+            self.assertEqual([c.args[1] for c in send.call_args_list],
+                             ["/api/auth/token", "/api/domains", "/api/auth/token/refresh", "/api/auth/token/revoke"])

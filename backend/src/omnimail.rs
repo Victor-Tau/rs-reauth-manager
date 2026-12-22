@@ -1,4 +1,5 @@
-//! One-shot OmniMail configuration and domain checks. Only the host and timeout belong in settings.
+//! OmniMail 连接检查、域名读取与授权管理
+mod session;
 use crate::{Manager, email_change::normalize_suffix, host::fault};
 use gateway_plugin_sdk::{PluginFault, call::management::ManagementRequest, client::TypedCall};
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,8 @@ struct Probe {
     timeout_seconds: u8,
     access_token: Option<String>,
     login: Option<Login>,
+    #[serde(default)]
+    remember: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -81,6 +84,13 @@ pub async fn check(
     {
         return Err(invalid());
     }
+    static RUNNING: Mutex<()> = Mutex::const_new(());
+    let _guard = RUNNING
+        .try_lock()
+        .map_err(|_| fault("已有 OmniMail 检测在进行中"))?;
+    if call.request.path == "api/omnimail-session" {
+        return session::handle(&manager, call).await;
+    }
     let probe: Probe = serde_json::from_slice(&call.payload).map_err(|_| invalid())?;
     let host = normalize_host(&probe.host)?;
     validate_timeout(probe.timeout_seconds)?;
@@ -104,11 +114,39 @@ pub async fn check(
         }
         input["accessToken"] = Value::String(token);
     }
-    static RUNNING: Mutex<()> = Mutex::const_new(());
-    let _guard = RUNNING
-        .try_lock()
-        .map_err(|_| fault("已有 OmniMail 检测在进行中"))?;
-    // Release the manager lock before DNS/TLS so background tasks can keep advancing.
+    if probe.remember && !password_login {
+        return Err(invalid());
+    }
+    let mut retained = if probe.remember {
+        let saved = session::load(&call.host).await?;
+        if !saved.site.is_empty() {
+            return Err(fault("请先解除已保存的 OmniMail 授权，再登录新会话"));
+        }
+        session::prepare_key()?;
+        input["remember"] = json!(true);
+        Some(saved)
+    } else {
+        None
+    };
+    let result = run(&manager, input).await?;
+    if authenticated && result["domains"].is_array() {
+        if let Some(saved) = retained.as_mut()
+            && saved.save(&call.host, &host, &result).await.is_err()
+        {
+            let _ = run(&manager, json!({"host":host,"timeoutSeconds":probe.timeout_seconds,"refreshToken":result["refreshToken"],"revoke":true})).await;
+            return Err(fault("授权保存失败，请在 OmniMail 设备管理中确认撤销会话"));
+        }
+        return Ok(json!({"domains":result["domains"]}));
+    }
+    if !authenticated && result["mailRefreshInterval"].is_u64() {
+        return Ok(json!({"mailRefreshInterval":result["mailRefreshInterval"]}));
+    }
+    Err(fault("OmniMail 响应格式错误"))
+}
+
+async fn run(manager: &Arc<Mutex<Manager>>, input: Value) -> Result<Value, PluginFault> {
+    let password_login = input.get("login").is_some();
+    let invalid = || fault("OmniMail 请求格式无效");
     let mut command = manager.lock().await.runtime.omnimail_command()?;
     let failed = || fault("OmniMail 检测进程异常");
     let timed_out = || {
@@ -118,8 +156,14 @@ pub async fn check(
             fault("OmniMail 请求超时，请检查网络或调整超时")
         }
     };
-    // Password mode has three bounded requests: issue, read domains, revoke.
-    let budget = u64::from(probe.timeout_seconds) * if password_login { 3 } else { 1 };
+    let budget = input["timeoutSeconds"].as_u64().ok_or_else(invalid)?
+        * if password_login {
+            3
+        } else if input.get("mailbox").is_some() {
+            2
+        } else {
+            1
+        };
     let output = timeout(Duration::from_secs(budget + 1), async {
         let mut child = command
             .stdin(Stdio::piped())
@@ -143,6 +187,7 @@ pub async fn check(
     }
     let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| failed())?;
     match result["error"].as_str() {
+        Some("http") if result["status"] == 401 && input.get("mailbox").is_some() => Ok(result),
         Some("http") => Err(fault(match result["status"].as_u64() {
             Some(401) => "OmniMail 令牌已失效或无效，请重新填写",
             Some(403) => "OmniMail 拒绝访问，请检查权限",
@@ -161,12 +206,6 @@ pub async fn check(
         Some("address") => Err(fault("OmniMail 站点必须解析到公网地址")),
         Some("limit") => Err(fault("OmniMail 响应过大或启用域名超过 256 个")),
         Some(_) => Err(fault("OmniMail 响应格式不符合预期")),
-        None if authenticated && result["domains"].is_array() => {
-            Ok(json!({"domains":result["domains"]}))
-        }
-        None if !authenticated && result["mailRefreshInterval"].is_u64() => {
-            Ok(json!({"mailRefreshInterval":result["mailRefreshInterval"]}))
-        }
-        None => Err(failed()),
+        None => Ok(result),
     }
 }

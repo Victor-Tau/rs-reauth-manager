@@ -126,3 +126,10 @@ h2, h3 { margin: 0; }
   .form-grid { grid-template-columns: minmax(0, 1fr); } .import-result time { margin-left: 0; }
   .commands { justify-content: flex-start; }
 }
+
+.email-change-overlay {
+  grid-template-rows: minmax(0, 1fr);
+  padding-top: calc(var(--visible-top) + 1rem);
+  padding-bottom: calc(var(--visible-bottom) + 1rem);
+}
+.email-change-overlay > .z-modal-panel { max-height: 100%; }

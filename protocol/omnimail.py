@@ -1,4 +1,4 @@
-"""One-shot OmniMail configuration and domain checks. No mailbox access."""
+"""OmniMail HTTPS adapter for domain checks and scoped email change verification."""
 import http.client
 import ipaddress
 import json
@@ -6,6 +6,8 @@ import re
 import socket
 import ssl
 import sys
+import time
+from urllib.parse import urlencode
 
 MAX_BYTES = 256 * 1024
 MAX_DOMAINS = 256
@@ -103,28 +105,72 @@ def password_domains(params):
     refresh = issued.get("refreshToken")
     valid_access = isinstance(access, str) and re.fullmatch(r"om_at_[A-Za-z0-9_-]{1,1024}", access)
     valid_refresh = isinstance(refresh, str) and re.fullmatch(r"om_rt_[A-Za-z0-9_-]{1,1024}", refresh)
+    retained = False
     try:
         if not valid_access or issued.get("tokenType", "Bearer") != "Bearer":
             raise RequestError("format")
-        return project(request(params, "/api/domains", token=access), True)
+        result = project(request(params, "/api/domains", token=access), True)
+        if params.get("remember") and "domains" in result:
+            if not valid_refresh:
+                raise RequestError("format")
+            result.update(accessToken=access, refreshToken=refresh)
+            retained = True
+        return result
     finally:
-        # Only revoke a session this check created, including on failed domain reads.
-        try:
-            if valid_refresh:
-                result = request(params, "/api/auth/token/revoke", payload={"refreshToken": refresh})
-            elif valid_access:
-                result = request(params, "/api/logout", token=access, payload={})
-            else:
-                raise RequestError("session")
-            if result.get("ok") is not True:
-                raise RequestError("session")
-        except (RequestError, OSError, http.client.HTTPException, ValueError, RecursionError):
-            raise RequestError("session") from None
+        if not retained:
+            try:
+                if valid_refresh:
+                    result = request(params, "/api/auth/token/revoke", payload={"refreshToken": refresh})
+                elif valid_access:
+                    result = request(params, "/api/logout", token=access, payload={})
+                else:
+                    raise RequestError("session")
+                if result.get("ok") is not True:
+                    raise RequestError("session")
+            except (RequestError, OSError, http.client.HTTPException, ValueError, RecursionError):
+                raise RequestError("session") from None
+
+def inbox_code(params, token):
+    address = params["mailbox"].lower()
+    since = max(params["since"] // 1000, int(time.time()) - 600)
+    query = urlencode({"folder": "inbox", "mailbox": address, "limit": 30})
+    rows = request(params, "/api/messages?" + query, token=token)["messages"]
+    if not isinstance(rows, list):
+        raise ValueError()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("senderAddress"), str):
+            continue
+        if (str(row.get("mailboxAddress")).lower() != address
+                or not re.fullmatch(r"[^@\s]+@(?:[a-z0-9-]+\.)*openai\.com", row["senderAddress"].lower())
+                or type(row.get("date")) is not int
+                or not since <= row["date"] // 1000 <= int(time.time()) + 30):
+            continue
+        text = str(row.get("subject", "")) + " " + str(row.get("preview", ""))
+        if not re.search(r"\b(?:code|verify|verification)\b|验证码|驗證碼", text, re.I):
+            continue
+        codes = set(re.findall(r"(?<!\d)[0-9]{6}(?!\d)", text))
+        if not codes and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", str(row.get("id", ""))):
+            detail = request(params, "/api/messages/" + str(row["id"]), token=token)["message"]
+            if str(detail.get("mailboxAddress")).lower() != address:
+                raise ValueError()
+            codes.update(re.findall(r"(?<!\d)[0-9]{6}(?!\d)", detail.get("text", "")))
+        return {"code": codes.pop() if len(codes) == 1 else ""}
+    return {"code": ""}
+
 
 
 def check(params):
     if not valid_name(params["host"]):
         return {"error": "invalid"}
+    if "refreshToken" in params:
+        refresh = params["refreshToken"]
+        if not re.fullmatch(r"om_rt_[A-Za-z0-9_-]{1,1024}", refresh):
+            return {"error": "invalid"}
+        action = "revoke" if params.get("revoke") else "refresh"
+        result = request(params, "/api/auth/token/" + action, payload={"refreshToken": refresh})
+        if action == "revoke":
+            return {"ok": result.get("ok") is True}
+        return {"accessToken": result["accessToken"], "refreshToken": result["refreshToken"]}
     if "login" in params:
         if "accessToken" in params:
             return {"error": "invalid"}
@@ -133,6 +179,8 @@ def check(params):
         token = params["accessToken"]
         if not isinstance(token, str) or not re.fullmatch(r"om_at_[A-Za-z0-9_-]{1,1024}", token):
             return {"error": "invalid"}
+        if "mailbox" in params:
+            return inbox_code(params, token)
         return project(request(params, "/api/domains", token=token), True)
     return project(request(params, "/api/config"), False)
 

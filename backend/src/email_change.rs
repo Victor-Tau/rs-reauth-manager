@@ -18,7 +18,9 @@ use tokio::io::AsyncWriteExt;
 pub struct Begin {
     request_id: String,
     email: String,
+    #[serde(default)]
     password: String,
+    #[serde(default)]
     totp_secret: String,
     new_email: String,
     proxy_url: String,
@@ -38,7 +40,7 @@ async fn source_route(
     host: &HostClient,
     id: &str,
     email: &str,
-) -> Result<(crate::proxies::Route, Value), PluginFault> {
+) -> Result<(crate::proxies::Route, Value, Value), PluginFault> {
     let mut account = crate::account_detail(host, id).await?;
     if !account["email"]
         .as_str()
@@ -52,7 +54,7 @@ async fn source_route(
         "endpoint": crate::proxies::endpoint(&account)?.unwrap_or_default(),
         "binding": account["_proxyBinding"],
     });
-    Ok((route, snapshot))
+    Ok((route, snapshot, account))
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -285,30 +287,12 @@ pub async fn begin(
         serde_json::from_slice(payload).map_err(|_| fault("换绑参数格式无效"))?;
     request.email = request.email.trim().into();
     request.new_email = request.new_email.trim().into();
-    request.totp_secret = request.totp_secret.trim().to_uppercase().replace(' ', "");
     if uuid::Uuid::parse_str(&request.request_id).is_err()
         || !valid_email(&request.email)
         || !valid_email(&request.new_email)
         || request.email.eq_ignore_ascii_case(&request.new_email)
-        || request.password.is_empty()
-        || request.password.contains("----")
-        || request.password.chars().any(char::is_control)
-        || request.totp_secret.is_empty()
-        || !request
-            .totp_secret
-            .bytes()
-            .all(|c| c.is_ascii_uppercase() || (b'2'..=b'7').contains(&c) || c == b'=')
     {
-        return Err(fault(
-            "请检查新旧邮箱、密码和 Base32 2FA 密钥，新旧邮箱不能相同",
-        ));
-    }
-    let credentials = format!(
-        "{}----{}----{}",
-        request.new_email, request.password, request.totp_secret
-    );
-    if credentials.len() > 2000 {
-        return Err(fault("登录资料过长"));
+        return Err(fault("请检查新旧邮箱，新旧邮箱不能相同"));
     }
     if !request.proxy_url.is_empty() {
         let p = url::Url::parse(&request.proxy_url).map_err(|_| fault("代理地址无效"))?;
@@ -349,7 +333,6 @@ pub async fn begin(
     }) {
         return Err(fault("该邮箱已有成功或待核对记录，请先检查历史记录"));
     }
-    manager.runtime.prepare().await?;
     let (proxy, proxy_snapshot) = if let Some(source) = &request.source_account {
         if source.id.is_empty()
             || source.id.len() > 256
@@ -360,10 +343,13 @@ pub async fn begin(
             return Err(fault("从账号列表换绑只能沿用原账号出站设置"));
         }
         verify_target(host, &request.email, &request.new_email).await?;
-        let (route, snapshot) = source_route(host, &source.id, &request.email).await?;
+        let (route, snapshot, account) = source_route(host, &source.id, &request.email).await?;
         if snapshot["endpoint"] != source.endpoint {
             return Err(fault("原账号代理已变化，请刷新账号列表后重试"));
         }
+        let (password, secret) = crate::login_from_notes(&account)?;
+        request.password = password.into();
+        request.totp_secret = secret.into();
         (route, snapshot)
     } else if request.outbound_proxy_id.is_empty() {
         (
@@ -374,6 +360,30 @@ pub async fn begin(
         crate::importing::resolve_login_proxy(host, &request.outbound_proxy_id, &request.proxy_url)
             .await?
     };
+    request.totp_secret = request.totp_secret.trim().to_uppercase().replace(' ', "");
+    if request.password.is_empty()
+        || request.password.contains("----")
+        || request.password.chars().any(char::is_control)
+        || request.totp_secret.is_empty()
+        || !request
+            .totp_secret
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || (b'2'..=b'7').contains(&c) || c == b'=')
+    {
+        return Err(fault(if request.source_account.is_some() {
+            "请检查原账号备注中的密码和 Base32 2FA 密钥"
+        } else {
+            "请检查密码和 Base32 2FA 密钥"
+        }));
+    }
+    let credentials = format!(
+        "{}----{}----{}",
+        request.new_email, request.password, request.totp_secret
+    );
+    if credentials.len() > 2000 {
+        return Err(fault("登录资料过长"));
+    }
+    manager.runtime.prepare().await?;
     records.push(Record {
         source_account_id: request.source_account.map(|source| source.id),
         request_id: request.request_id.clone(),
@@ -545,6 +555,41 @@ struct Action {
     #[serde(default)]
     code: String,
 }
+pub async fn mail_target(
+    manager: &Manager,
+    host: &HostClient,
+    id: &str,
+    site: &str,
+) -> Result<(String, u64, u8), PluginFault> {
+    if !manager
+        .email_change
+        .as_ref()
+        .is_some_and(|p| p.worker.request_id == id)
+        || !host::load(host).await?.0.enabled
+    {
+        return Err(fault("没有进行中的换绑会话"));
+    }
+    let (settings, _) = load_settings(host).await?;
+    let (records, _) = load(host).await?;
+    let record = records
+        .iter()
+        .find(|r| r.request_id == id && r.status == "running" && r.step == "email_code")
+        .ok_or_else(|| fault("当前换绑会话无需验证码"))?;
+    if settings.omni_mail_host.as_deref() != Some(site)
+        || !record
+            .new_email
+            .rsplit_once('@')
+            .is_some_and(|(_, d)| d.eq_ignore_ascii_case(&settings.email_suffix))
+    {
+        return Err(fault("OmniMail 授权站点或收件域名与换绑配置不符"));
+    }
+    Ok((
+        record.new_email.clone(),
+        record.created_at,
+        settings.omni_mail_timeout_seconds.unwrap_or(5),
+    ))
+}
+
 pub async fn action(
     manager: &mut Manager,
     host: &HostClient,
@@ -594,7 +639,7 @@ pub async fn action(
     }
     if let Some(id) = &records[index].source_account_id {
         verify_target(host, &records[index].email, &records[index].new_email).await?;
-        let (_, current) = source_route(host, id, &records[index].email).await?;
+        let (_, current, _) = source_route(host, id, &records[index].email).await?;
         if current != pending.proxy_snapshot {
             return Err(fault("原账号代理已变化，请取消会话后重新发起"));
         }

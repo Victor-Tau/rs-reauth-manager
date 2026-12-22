@@ -34,7 +34,10 @@ export interface ImportRequest {
 }
 export interface ImportProxy { id: string; name: string; endpoint: string; enabled: boolean; hasAuthentication: boolean; accountCount?: number | null }
 export interface Options { groups: AccountGroup[]; proxies: ImportProxy[] }
-export interface EmailChangeRequest { sourceAccount?: { id: string; endpoint: string }; requestId: string; email: string; password: string; totpSecret: string; newEmail: string; proxyUrl: string; outboundProxyId?: string }
+export type EmailChangeRequest = { requestId: string; email: string; newEmail: string; proxyUrl: string; outboundProxyId?: string } & (
+  | { sourceAccount: { id: string; endpoint: string } }
+  | { password: string; totpSecret: string }
+)
 export interface EmailChangeRecord {
   sourceAccountId?: string | null
   requestId: string; email: string; newEmail: string; status: 'running' | 'verifying' | 'success' | 'failed' | 'review' | 'interrupted' | 'cancelled'

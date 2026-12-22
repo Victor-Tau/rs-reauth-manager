@@ -287,7 +287,7 @@ const check = name => { passed++; console.log(`PASS ${name}`) }
 try {
   await start()
   check('RPC v7 handshake uses SDK default stage budgets')
-  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 25); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/omnimail-check')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-phone')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
+  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 26); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/omnimail-check')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-phone')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
   const largeContext = { method: 'GET', uri: '/plugin/api/jobs', http_version: 'HTTP/1.1', headers: [{ name: 'x-fixture', value: Buffer.alloc(70000, 'x').toString('base64') }], peer_addr: null, client_ip: null }
   const contextual = await call('management.handle', { method: 'GET', path: 'api/jobs', query: '', content_type: null, headers: [] }, Buffer.alloc(0), 'management', largeContext)
   assert.equal(contextual.result.status, 200); assert.ok(!contextual.payload.includes('fixture-private-context')); check('RPC v7 carries large request context separately from metadata and business JSON')
@@ -1000,6 +1000,11 @@ try {
   assert.ok(!JSON.stringify(persisted).includes('om_at_fixture'))
   check('OmniMail checks use temporary credentials, validate timeouts and preserve settings on suffix updates')
 
+  assert.deepEqual((await request('omnimail-check', { ...probe, login: mailLogin, remember: true })).value, { domains: ['example.com'] })
+  const savedSession = records.get('omnimail-session')
+  assert.doesNotMatch(JSON.stringify(savedSession), /om_at_|om_rt_|mail password|123456/)
+  await stop(); await start()
+  assert.deepEqual((await request('omnimail-session', { action: 'status' })).value, { site: 'mail.example' })
   const emailBody = (prefix = 'email_login') => ({ requestId: randomUUID(), email: `${prefix}@example.com`, password: 'fixture-password', totpSecret: 'GEZDGNBVGY3TQOJQ', newEmail: `${prefix}_new@example.com`, proxyUrl: 'http://fixture:pass@127.0.0.1:21001' })
   const emailRecord = id => records.get('email-changes').value.records.find(r => r.requestId === id)
   async function emailWait(id, predicate) {
@@ -1014,6 +1019,11 @@ try {
   importTransports.set(source.id, 'prefer_websocket')
   const original = structuredClone(source)
   const bound = { ...emailBody(source.id), proxyUrl: '', sourceAccount: { id: source.id, endpoint: source.outboundProxyEndpoint }, newEmail: source.id + '@bb.com' }
+  delete bound.password
+  delete bound.totpSecret
+  source.notes = 'other@example.com----fixture-password----GEZDGNBVGY3TQOJQ'
+  assert.equal((await request('email-begin', { ...bound, password: 'override', totpSecret: 'AAAA' })).status, 400)
+  source.notes = original.notes
   for (const change of [
     { proxyUrl: 'http://127.0.0.1:21001' }, { outboundProxyId: 'proxy_default' },
     { newEmail: 'other@bb.com' }, { newEmail: source.id + '@unknown.example' },
@@ -1026,6 +1036,14 @@ try {
   await emailWait(bound.requestId, r => r.step === 'email_code')
   assert.equal(emailRecord(bound.requestId).sourceAccountId, source.id)
   assert.deepEqual(proxyCalls.slice(-2), ['proxy_default', 'proxy_default'])
+  const codeLookup = { action: 'code', requestId: bound.requestId }
+  assert.equal((await request('omnimail-session', { ...codeLookup, requestId: randomUUID() })).status, 400)
+  assert.deepEqual((await request('omnimail-session', codeLookup)).value, { code: '445566' })
+  assert.notEqual(records.get('omnimail-session').value.sealed, savedSession.value.sealed)
+  assert.doesNotMatch(JSON.stringify(records.get('omnimail-session')), /om_at_|om_rt_|445566/)
+  assert.deepEqual((await request('omnimail-session', { action: 'forget' })).value, { revoked: true })
+  assert.equal((await request('omnimail-session', codeLookup)).status, 400)
+  check('OmniMail encrypted authorization survives restart, rotates and only reads the active target until revoked')
   const sourceCode = { requestId: bound.requestId, code: '445566' }
   await request('email-settings', { emailSuffix: 'changed.example' })
   assert.equal((await request('email-code', sourceCode)).status, 400)
@@ -1037,7 +1055,7 @@ try {
   assert.equal((await request('email-code', sourceCode)).status, 200)
   await emailWait(bound.requestId, r => r.status === 'success')
   assert.deepEqual(source, original)
-  const afterChange = { requestId: randomUUID(), changeRequestId: bound.requestId, password: 'manual-new-password', totpSecret: 'GEZDGNBVGY3TQOJQ' }
+  const afterChange = { requestId: randomUUID(), changeRequestId: bound.requestId }
   assert.equal((await request('import', { ...afterChange, changeRequestId: randomUUID() })).status, 400)
   assert.equal((await request('import', afterChange)).status, 200)
   const migratedJob = await finishImport(afterChange.requestId)
@@ -1048,10 +1066,10 @@ try {
   assert.equal(starts.length, beforeRepeat)
   const migrated = accounts.find(a => a.id === migratedJob.accountId)
   for (const key of ['quotaSettings', 'autoUseQuotaCredits', 'modelAccess', 'concurrencyLimit', 'weight', 'enabled', 'groups', 'outboundProxyEndpoint']) assert.deepEqual(migrated[key], original[key])
-  assert.equal(migrated.notes, bound.newEmail + '----manual-new-password----GEZDGNBVGY3TQOJQ')
+  assert.equal(migrated.notes, bound.newEmail + '----fixture-password----GEZDGNBVGY3TQOJQ')
   assert.equal(importTransports.get(migrated.id), 'prefer_websocket')
   assert.deepEqual(source, original)
-  check('Explicit post-change import inherits configuration and regenerates login notes from newly entered credentials')
+  check('Explicit post-change import inherits configuration and regenerates login notes from source account notes')
   const directSource = proxyAccount('email_direct_source')
   directSource.outboundProxyEndpoint = null
   const directChange = { ...emailBody(directSource.id), proxyUrl: '', sourceAccount: { id: directSource.id, endpoint: '' }, newEmail: directSource.id + '@bb.com' }

@@ -6,6 +6,7 @@ import { ZInput } from '@codex-proxy/ui/input'
 import { ZTextarea } from '@codex-proxy/ui/textarea'
 import { ZSelect } from '@codex-proxy/ui/select'
 import { ZDialog } from '@codex-proxy/ui/dialog'
+import { centerInFrame } from '../utilities/centerInFrame'
 import ChangedEmailImport from './ChangedEmailImport.vue'
 import Notice from './Notice.vue'
 import ProxyAuthFields from './ProxyAuthFields.vue'
@@ -67,6 +68,36 @@ const syncError = ref('')
 let revision = 0
 watch(busy, value => { if (value) revision++ }, { flush: 'sync' })
 const waiting = computed(() => active.value?.step === 'email_code' && active.value.status === 'running')
+const mailStatus = ref('')
+watch(() => waiting.value && props.enabled ? active.value?.requestId : undefined, (id, _, cleanup) => {
+  code.value = ''
+  mailStatus.value = ''
+  if (!id || !omniMailHost.value) return
+  let cancelled = false
+  let retry: ReturnType<typeof setTimeout> | undefined
+  cleanup(() => { cancelled = true; clearTimeout(retry) })
+  const deadline = Date.now() + 120000
+  const stopped = () => cancelled || !!code.value || busy.value
+  async function readCode(requestId: string) {
+    if (cancelled || code.value) return
+    mailStatus.value = '正在通过 OmniMail 获取验证码，也可手动输入'
+    try {
+      const result = await api.mailCode(requestId)
+      if (stopped()) return
+      if (result) {
+        code.value = result
+        mailStatus.value = '已自动填入验证码，请核对新邮箱后确认换绑'
+      } else if (Date.now() >= deadline) {
+        mailStatus.value = '暂未收到匹配的验证码，请手动输入'
+      } else {
+        retry = setTimeout(() => readCode(requestId), 5000)
+      }
+    } catch (e) {
+      if (!stopped()) mailStatus.value = (e as Error).message + '，可手动输入验证码'
+    }
+  }
+  void readCode(id)
+})
 const stageTitle = computed(() => {
   if (!props.sourceAccount) return '当前换绑会话'
   if (waiting.value) return '等待邮箱验证码'
@@ -75,6 +106,7 @@ const stageTitle = computed(() => {
 })
 const targetError = computed(() => {
   if (!props.sourceAccount || !ready.value) return ''
+  if (!props.sourceAccount.notesValid) return '请先将原账号备注更新为 原邮箱----密码----2FA 密钥，再刷新账号列表'
   if (!savedSuffix.value) return '请先在“账户邮箱换绑 → 一键换绑配置”保存邮箱后缀，再重新打开窗口。'
   if (!newEmail.value || newEmail.value.length > 254 || newEmail.value.toLowerCase() === email.value.toLowerCase())
     return '当前后缀生成的新邮箱无效或与原邮箱相同，请修改一键换绑配置。'
@@ -87,15 +119,14 @@ let disposed = false
 let retryId = ''
 
 function paste(event: ClipboardEvent) {
+  if (props.sourceAccount) return
   const text = event.clipboardData?.getData('text/plain') || ''
   if (!text.includes('----')) return
   event.preventDefault()
   try {
     const rows = parseImportCredentials(text)
     if (rows.length !== 1) throw new Error('每次只能换绑一个账号')
-    if (props.sourceAccount && rows[0].email.toLowerCase() !== email.value.toLowerCase())
-      throw new Error('粘贴的邮箱与当前账号不一致')
-    if (!props.sourceAccount) email.value = rows[0].email
+    email.value = rows[0].email
     password.value = rows[0].password; secret.value = rows[0].totpSecret
     error.value = ''; retryId = ''
   } catch (e) { error.value = (e as Error).message }
@@ -155,8 +186,12 @@ function resetAttempt() {
 async function submit() {
   if (busy.value || targetError.value || !props.enabled || !ready.value || session.value || result.value || queueActive.value) return
   error.value = ''
-  if (!/^[^\s@]+@[^\s@]+$/.test(email.value.trim()) || !/^[^\s@]+@[^\s@]+$/.test(newEmail.value.trim()) || email.value.trim().toLowerCase() === newEmail.value.trim().toLowerCase() || !password.value || !/^[A-Z2-7]+=*$/i.test(secret.value.trim().replace(/ /g, ''))) {
-    error.value = '请填写新旧邮箱、密码和 Base32 2FA 密钥，新旧邮箱不能相同'; return
+  const validEmail = /^[^\s@]+@[^\s@]+$/
+  if (!validEmail.test(email.value.trim()) || !validEmail.test(newEmail.value.trim()) || email.value.trim().toLowerCase() === newEmail.value.trim().toLowerCase()) {
+    error.value = '请检查新旧邮箱，新旧邮箱不能相同'; return
+  }
+  if (!props.sourceAccount && (!password.value || !/^[A-Z2-7]+=*$/i.test(secret.value.trim().replace(/ /g, '')))) {
+    error.value = '请填写密码和 Base32 2FA 密钥'; return
   }
   if (proxyMode.value === 'manual' && !proxy.value.trim()) { error.value = '请填写手动代理地址'; return }
   let proxyUrl: string
@@ -168,9 +203,11 @@ async function submit() {
     retryId ||= requestId()
     trackedId.value = retryId
     records.value = (await api.emailBegin({
-      requestId: retryId, email: email.value.trim(), password: password.value, totpSecret: secret.value,
+      requestId: retryId, email: email.value.trim(),
       newEmail: newEmail.value.trim(), proxyUrl, outboundProxyId: proxyMode.value === 'manual' ? '' : proxyMode.value,
-      sourceAccount: props.sourceAccount ? { id: props.sourceAccount.id, endpoint: props.sourceAccount.proxy || '' } : undefined,
+      ...(props.sourceAccount
+        ? { sourceAccount: { id: props.sourceAccount.id, endpoint: props.sourceAccount.proxy || '' } }
+        : { password: password.value, totpSecret: secret.value }),
     })).records
     password.value = ''; secret.value = ''; proxy.value = ''; proxyAuth.value?.clear(); code.value = ''; retryId = ''
   } catch (e) { error.value = `${(e as Error).message}，请先刷新检查换绑记录，勿直接重新发起` }
@@ -209,13 +246,19 @@ async function remove() {
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
 }
-onMounted(poll)
+const page = ref<HTMLElement | null>(null)
+let stopCentering: (() => void) | undefined
+onMounted(() => {
+  if (props.sourceAccount && page.value) stopCentering = centerInFrame(page.value)
+  void poll()
+})
+onUnmounted(() => stopCentering?.())
 onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; secret.value = ''; proxy.value = ''; proxyAuth.value?.clear(); code.value = ''; revealed.value = '' })
 </script>
 
 <template>
-  <section class="settings-page email-page" aria-label="账户邮箱换绑">
-    <div v-if="!sourceAccount"><h2 class="page-title">账户邮箱换绑</h2><p class="muted">使用原邮箱、密码与 2FA 登录，将账户换绑到新邮箱，新邮箱换绑验证码由你手动输入</p></div>
+  <section ref="page" class="settings-page email-page" aria-label="账户邮箱换绑">
+    <div v-if="!sourceAccount"><h2 class="page-title">账户邮箱换绑</h2><p class="muted">使用原邮箱、密码与 2FA 登录，将账户换绑到新邮箱，已授权 OmniMail 时可自动获取新邮箱验证码</p></div>
     <Notice v-if="!props.enabled" tone="warning">请先开启页面顶部的插件总开关</Notice>
     <Notice v-if="syncError" tone="warning" role="alert">进度同步失败，正在重试。{{ syncError }}</Notice>
     <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>
@@ -229,7 +272,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
         <p>{{ active.email }} → {{ active.newEmail }}</p>
         <Notice :tone="active.status === 'verifying' ? 'warning' : 'info'" role="status">{{ active.message }}</Notice>
         <form v-if="waiting" class="settings-fields" autocomplete="off" @submit.prevent="confirmCode">
-          <p v-if="omniMailHost" class="muted">请在 OmniMail 收件箱查看验证码　https://{{ omniMailHost }}</p>
+          <p v-if="omniMailHost" class="muted">{{ mailStatus }}　https://{{ omniMailHost }}</p>
           <label class="field-label">新邮箱换绑验证码<ZInput v-model="code" :maxlength="6" autocomplete="one-time-code" inputmode="numeric" :disabled="busy || !props.enabled" aria-label="邮箱验证码" /></label>
           <ZButton type="primary" :disabled="busy || !props.enabled" :loading="busy" @click="confirmCode">确认换绑并保存资料</ZButton>
         </form>
@@ -241,7 +284,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
       <Notice :tone="result.status === 'success' ? 'success' : 'warning'" role="status">{{ result.message }}</Notice>
       <p v-if="result.hasCredentials" class="muted">请在“账户邮箱换绑”页的“保存资料”中查看详情。</p>
       <ChangedEmailImport v-if="result.status === 'success'" :key="result.requestId" :record="result" :jobs="jobs" :enabled="enabled" @submitted="emit('submitted')" />
-      <ZButton v-if="!['success', 'review'].includes(result.status)" @click="resetAttempt">重新填写</ZButton>
+      <ZButton v-if="!['success', 'review'].includes(result.status)" @click="resetAttempt">重试换绑</ZButton>
     </ZCard>
     <Notice v-else-if="targetError" tone="warning" role="alert">{{ email }} · {{ targetError }}</Notice>
     <form v-else autocomplete="off" @submit.prevent="submit">
@@ -252,12 +295,12 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
               <span class="muted">{{ savedSuffix ? `已保存后缀：@${savedSuffix}` : '未设置邮箱后缀，可手动填写新邮箱' }}</span>
               <ZButton v-if="!sourceAccount" size="small" @click.prevent="configPanel?.scrollIntoView({ block: 'center' })">设置换绑后缀</ZButton>
             </div>
-            <label class="field-label">粘贴登录资料<ZInput :model-value="''" type="password" autocomplete="new-password" placeholder="原邮箱----密码----2FA 密钥" aria-label="粘贴换绑登录资料" @paste.prevent="paste" /></label>
+            <label v-if="!sourceAccount" class="field-label">粘贴登录资料<ZInput :model-value="''" type="password" autocomplete="new-password" placeholder="原邮箱----密码----2FA 密钥" aria-label="粘贴换绑登录资料" @paste.prevent="paste" /></label>
             <div class="form-grid">
               <label class="field-label">原邮箱<ZInput v-model="email" :readonly="!!sourceAccount" type="email" :maxlength="254" aria-label="换绑原邮箱" @paste="paste" /></label>
               <label class="field-label">新邮箱<ZInput v-model="newEmail" :readonly="!!sourceAccount" type="email" :maxlength="254" aria-label="换绑新邮箱" /></label>
-              <label class="field-label">密码<ZInput v-model="password" type="password" autocomplete="new-password" aria-label="换绑账号密码" /></label>
-              <label class="field-label">2FA 密钥<ZInput v-model="secret" type="password" autocomplete="new-password" placeholder="Base32 验证器密钥，非六位动态码" aria-label="换绑账号 2FA 密钥" /></label>
+              <label v-if="!sourceAccount" class="field-label">密码<ZInput v-model="password" type="password" autocomplete="new-password" aria-label="换绑账号密码" /></label>
+              <label v-if="!sourceAccount" class="field-label">2FA 密钥<ZInput v-model="secret" type="password" autocomplete="new-password" placeholder="Base32 验证器密钥，非六位动态码" aria-label="换绑账号 2FA 密钥" /></label>
             </div>
             <div v-if="sourceAccount" class="source-details">
               <p>{{ planLabel(sourceAccount.planType || 'unknown') }} · {{ sourceAccount.groups.map(g => g.name).join('、') || '未分组' }} · {{ sourceAccount.enabled ? '调度已启用' : '调度已停用' }}</p>
@@ -266,7 +309,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
             <label v-else class="field-label">IP 代理<ZSelect v-model="proxyMode" :options="proxyOptions" :disabled="!optionsLoaded" aria-label="换绑代理选择" /><small>可选择平台中已启用的代理，整个登录与换绑会话使用同一代理</small></label>
             <label v-if="proxyMode === 'manual'" class="field-label">IP 代理<ZInput v-model="proxy" type="password" autocomplete="new-password" placeholder="http://用户:密码@IP:端口 或 socks5://IP:端口" aria-label="换绑 IP 代理" /><small>手动代理须填写完整地址</small></label>
             <ProxyAuthFields v-if="selectedProxy?.hasAuthentication" :key="selectedProxy.id + selectedProxy.endpoint" ref="proxyAuth" :proxy="selectedProxy" />
-            <Notice v-if="sourceAccount" tone="info">目标邮箱由已保存的后缀生成。换绑成功后可在“账户邮箱换绑”页查看保存资料。原账号和配置保留，新邮箱需手动导入。</Notice>
+            <Notice v-if="sourceAccount" tone="info">登录时自动从原账号备注读取密码和 2FA 密钥，换绑成功后可在此窗口确认导入新账号，原账号及配置保留</Notice>
             <Notice v-else tone="info">换绑成功后，插件私有记录保存 新邮箱----原密码----原2FA密钥，可在“账户邮箱换绑”页的“保存资料”中查看并复制，确认结果不确定时保留待核对资料，密码和 2FA 密钥沿用原值</Notice>
             <p v-if="!sourceAccount" class="muted">此页面可处理尚未导入 CPR 的账户，已有 CPR 账户的备注与 OAuth 授权需在换绑后另行更新</p>
             <div class="form-actions"><ZButton type="primary" :loading="busy" :disabled="busy || !ready || !props.enabled || queueActive" @click="submit">登录并发送换绑验证码</ZButton></div>
@@ -320,7 +363,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
     <div v-if="!sourceAccount" ref="configPanel" class="email-config">
       <ZCard as="div" class="settings-card" title="一键换绑配置">
         <div class="settings-fields">
-          <p class="muted">从账号重新授权页点击“换绑”会带入原邮箱。保存后缀后可自动生成目标地址，仍需手动登录并输入验证码。换绑成功后请在账号导入页手动导入，原账号及其配置将保留。</p>
+          <p class="muted">保存后缀后，从账号重新授权页点击“换绑”可自动生成目标地址并使用原账号备注登录，输入新邮箱验证码完成换绑后，可在弹窗中确认导入</p>
           <p v-if="omniMailHost" class="muted">OmniMail 站点　https://{{ omniMailHost }}（在参数配置中修改）</p>
           <label class="field-label">换绑后缀<ZInput v-model="suffix" :maxlength="254" :disabled="busy || !settingsLoaded" placeholder="例如 bb.com，留空可取消自动填写" aria-label="换绑邮箱后缀" /><small>保留原邮箱 @ 前的部分，自动生成新邮箱，生成后仍可手动修改</small></label>
           <p v-if="suffixPreview" class="muted">预览：{{ email || 'abc@icloud.com' }} → {{ suffixPreview }}</p>

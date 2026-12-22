@@ -302,6 +302,7 @@ fn registration() -> ManagementRegistration {
             ("GET", "api/email-settings"),
             ("POST", "api/email-settings"),
             ("POST", "api/omnimail-check"),
+            ("POST", "api/omnimail-session"),
             ("POST", "api/email-begin"),
             ("POST", "api/email-code"),
             ("POST", "api/email-cancel"),
@@ -350,18 +351,27 @@ fn registration() -> ManagementRegistration {
 fn eligible(a: &Value) -> bool {
     a["provider"] == "openai" && a["authenticationKind"] == "oauth"
 }
-fn notes_valid(a: &Value) -> bool {
-    let Some(notes) = a["notes"].as_str() else {
-        return false;
-    };
-    let parts: Vec<_> = notes.trim().split("----").collect();
-    parts.len() == 3
-        && a["email"]
+fn login_from_notes(a: &Value) -> Result<(&str, &str), PluginFault> {
+    let invalid = || fault("请检查原账号备注，格式应为 原邮箱----密码----2FA 密钥");
+    let notes = a["notes"].as_str().ok_or_else(invalid)?;
+    let mut parts = notes.trim().split("----");
+    let email = parts.next().ok_or_else(invalid)?.trim();
+    let password = parts.next().ok_or_else(invalid)?;
+    let secret = parts.next().ok_or_else(invalid)?.trim();
+    if parts.next().is_some()
+        || !a["email"]
             .as_str()
-            .is_some_and(|email| parts[0].trim().eq_ignore_ascii_case(email))
-        && !parts[1].is_empty()
-        && !parts[2].trim().is_empty()
-        && !notes.contains(['\r', '\n', '\0'])
+            .is_some_and(|s| email.eq_ignore_ascii_case(s))
+        || password.is_empty()
+        || secret.is_empty()
+        || notes.contains(['\r', '\n', '\0'])
+    {
+        return Err(invalid());
+    }
+    Ok((password, secret))
+}
+fn notes_valid(a: &Value) -> bool {
+    login_from_notes(a).is_ok()
 }
 fn settings(a: &Value) -> Value {
     json!({"id":a["id"],"email":a["email"],"name":a["name"],"enabled":a["enabled"],"notes":a["notes"],"groups":a["groups"],"proxy":a["outboundProxyEndpoint"],"proxyBinding":a["_proxyBinding"],"weight":a["weight"],"concurrencyLimit":a["concurrencyLimit"],"modelAccess":a["modelAccess"],"quotaLimits":a["quotaLimits"],"accountId":a["accountId"],"userId":a["userId"],"planType":a["planType"]})
@@ -1317,7 +1327,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .management(registration(), move |call| {
             let manager = Arc::clone(&manager);
             async move {
-                let result = if call.request.path == "api/omnimail-check" {
+                let result = if matches!(
+                    call.request.path.as_str(),
+                    "api/omnimail-check" | "api/omnimail-session"
+                ) {
                     omnimail::check(manager, call).await
                 } else {
                     handle(&mut *manager.lock().await, call).await

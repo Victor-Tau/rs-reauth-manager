@@ -163,7 +163,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
           </template>
           <template #actions="{ row }">
             <div class="account-actions">
-              <ZButton size="small" variant="plain" :disabled="!enabled || busy || !row.email" title="带入原邮箱，手动确认换绑" :aria-label="`换绑 ${row.email || row.name}`" @click="changeAccount = row"><template #icon><Mail :size="15" /></template><span class="action-label">换绑</span></ZButton>
+              <ZButton size="small" variant="plain" :disabled="!enabled || busy || !row.email" title="使用原账号备注登录，手动确认换绑" :aria-label="`换绑 ${row.email || row.name}`" @click="changeAccount = row"><template #icon><Mail :size="15" /></template><span class="action-label">换绑</span></ZButton>
               <ZButton v-if="ready(row)" size="small" variant="plain" :disabled="!enabled || busy" :title="canForce(row) ? '选择工作区' : '检测工作区'" :aria-label="`${canForce(row) ? '选择' : '检测'}工作区 ${row.email || row.name}`" @click="canForce(row) ? openForce(row) : detectWorkspaces(row)"><template #icon><Layers :size="15" /></template><span class="action-label">{{ canForce(row) ? '选择工作区' : '检测工作区' }}</span></ZButton>
               <ZButton v-if="canFreeFallback(row)" size="small" type="warning" title="退回 Free" :aria-label="`退回 Free ${row.email || row.name}`" :disabled="!enabled || busy" @click="openFreeFallback(row)"><template #icon><KeyRound :size="15" /></template><span class="action-label">退回 Free</span></ZButton>
               <ZButton v-else-if="isActive(jobOf(row))" size="small" :disabled="busy" title="取消该账号" :aria-label="`取消 ${row.email || row.name}`" @click="cancel(jobOf(row))"><template #icon><Square :size="14" /></template><span class="action-label">取消</span></ZButton>

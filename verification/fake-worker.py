@@ -11,10 +11,23 @@ from runner import authorization
 data = json.loads(sys.stdin.readline())
 if "host" in data and "timeoutSeconds" in data:
     assert data["host"] == "mail.example"
+    if data.get("revoke"):
+        assert data["refreshToken"] == "om_rt_rotated"
+        print(json.dumps({"ok": True}))
+        sys.exit(0)
     assert data["timeoutSeconds"] == 6
+    if "refreshToken" in data:
+        assert data["refreshToken"] == "om_rt_fixture"
+        print(json.dumps({"accessToken": "om_at_rotated", "refreshToken": "om_rt_rotated"}))
+        sys.exit(0)
+    if "mailbox" in data:
+        assert data["mailbox"] == "email_platform_source@bb.com"
+        assert data["accessToken"] == "om_at_rotated" and data["since"] > 0
+        print(json.dumps({"code": "445566", "other": "private"}))
+        sys.exit(0)
     if "login" in data:
         assert data["login"] == {"email": "admin@mail.example", "password": " mail password ", "deviceName": "Example", "mfaCode": "123456"}
-        print(json.dumps({"domains": ["example.com"], "accessToken": "om_at_fixture"}))
+        print(json.dumps({"domains": ["example.com"], "accessToken": "om_at_fixture", "refreshToken": "om_rt_fixture"}))
     elif "accessToken" in data:
         assert data["accessToken"] == "om_at_fixture"
         print(json.dumps({"domains": ["example.com"]}))

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ZButton } from '@codex-proxy/ui/button'
+import { ZCheckbox } from '@codex-proxy/ui/checkbox'
 import { ZCard } from '@codex-proxy/ui/card'
 import { ZInput } from '@codex-proxy/ui/input'
 import { ZSegmented } from '@codex-proxy/ui/segmented'
@@ -11,12 +12,13 @@ import { normalizeEmailSuffix, omniMailHost } from '../utilities/emailSuffix'
 
 const address = ref(''), domain = ref(''), seconds = ref('5'), token = ref('')
 const auth = ref('password')
+const site = ref(''), remember = ref(true), loginMessage = ref('')
 const authOptions = [{ value: 'password', label: '邮箱密码' }, { value: 'token', label: 'Access Token' }]
 const email = ref(''), password = ref(''), mfaCode = ref(''), deviceName = ref('RS Reauth Manager')
 const canQuery = computed(() => auth.value === 'password'
   ? !!(email.value.trim() && password.value && deviceName.value.trim())
   : !!token.value.trim())
-const ready = ref(false), saved = ref(false), pending = ref<'load' | 'save' | 'test' | 'domains' | ''>('')
+const ready = ref(false), saved = ref(false), pending = ref<'load' | 'save' | 'test' | 'domains' | 'forget' | ''>('')
 const error = ref(''), connection = ref(''), domains = ref<string[] | null>(null)
 const disabled = computed(() => !ready.value || !!pending.value)
 const options = computed(() => domains.value?.map(value => ({ label: value, value })) || [])
@@ -45,7 +47,19 @@ async function load() {
     address.value = settings.omniMailHost ? `https://${settings.omniMailHost}/api` : ''
     domain.value = settings.emailSuffix
     seconds.value = String(settings.omniMailTimeoutSeconds ?? 5)
+    site.value = await api.mailSite()
     ready.value = true
+  } catch (e) { error.value = (e as Error).message }
+  finally { pending.value = '' }
+}
+
+async function forget() {
+  pending.value = 'forget'
+  error.value = ''
+  try {
+    const revoked = await api.forgetMail()
+    site.value = ''
+    loginMessage.value = revoked ? 'OmniMail 授权已解除' : '本地授权已清除，请在 OmniMail 设备管理中确认撤销会话'
   } catch (e) { error.value = (e as Error).message }
   finally { pending.value = '' }
 }
@@ -72,13 +86,16 @@ async function execute(action: 'save' | 'test' | 'domains') {
       connection.value = `公开接口连接成功 · 网页收件箱${interval ? '每 ' + interval + ' 秒刷新' : '未启用自动刷新'}`
     } else if (auth.value === 'password') {
       domains.value = null
+      if (site.value && remember.value) throw new Error('请先解除已保存的 OmniMail 授权，再登录新会话')
       if (!/^[^\s@]+@[^\s@]+$/.test(email.value.trim())) throw new Error('请填写 OmniMail 登录邮箱')
       const login = {
         email: email.value.trim(), password: password.value, deviceName: deviceName.value.trim(),
         mfaCode: mfaCode.value.trim() || undefined,
       }
       clearSecrets()
-      domains.value = await api.mailDomainsWithLogin(host, timeout, login)
+      domains.value = await api.mailDomainsWithLogin(host, timeout, login, remember.value)
+      if (remember.value) site.value = host
+      loginMessage.value = remember.value ? '授权已保存，请确认收件域名并保存邮箱配置' : '登录成功，本次设备会话已撤销'
     } else {
       domains.value = null
       const accessToken = token.value.trim()
@@ -108,7 +125,12 @@ onMounted(load)
       </div>
       <Notice v-if="connection" tone="success" role="status">{{ connection }}</Notice>
       <div class="field-block">
-        <h3>从 OmniMail 读取收件域名（可选）</h3>
+        <h3>OmniMail 授权与收件域名</h3>
+        <div v-if="site" class="form-actions">
+          <span>已授权 {{ site }} · 换绑时自动获取验证码</span>
+          <ZButton :disabled="disabled" :loading="pending === 'forget'" @click="forget">解除授权</ZButton>
+        </div>
+        <Notice v-if="loginMessage" tone="info" role="status">{{ loginMessage }}</Notice>
         <ZSegmented v-model="auth" :options="authOptions" aria-label="OmniMail 认证方式" :disabled="disabled" />
         <template v-if="auth === 'password'">
           <p v-if="endpoint" class="mono">登录地址　https://{{ endpoint }}/api/auth/token</p>
@@ -118,7 +140,8 @@ onMounted(load)
             <label class="field-label">设备名称<ZInput v-model="deviceName" aria-label="OmniMail 设备名称" :maxlength="64" :disabled="disabled" /></label>
             <label class="field-label">MFA 验证码（如已启用）<ZInput v-model="mfaCode" aria-label="OmniMail MFA 验证码" type="password" autocomplete="one-time-code" :maxlength="128" :disabled="disabled || !endpoint" /></label>
           </div>
-          <small>请核对登录地址。插件会自动获取令牌，读取域名后撤销本次设备会话。登录资料和令牌不会写入设置。</small>
+          <ZCheckbox v-model="remember" :disabled="disabled" label="保存授权，换绑时自动获取邮箱验证码" />
+          <small>仅加密保存刷新令牌，密码和 MFA 验证码不会保存。取消勾选仅查询域名，查询后撤销本次登录。</small>
         </template>
         <label v-else class="field-label">Access Token
           <ZInput v-model="token" type="password" autocomplete="new-password" :maxlength="1030" aria-label="OmniMail Access Token" placeholder="om_at_…" :disabled="disabled || !endpoint" />
@@ -128,13 +151,12 @@ onMounted(load)
           <ZButton :loading="pending === 'domains'" :disabled="disabled || !endpoint || !canQuery" @click="execute('domains')">{{ auth === 'password' ? '登录并读取可用域名' : '读取可用域名' }}</ZButton>
           <span v-if="endpoint && auth === 'token'" class="mono">GET https://{{ endpoint }}/api/domains</span>
         </div>
-        <span v-if="domains && auth === 'password'" class="success" role="status">登录成功，本次设备会话已撤销</span>
         <label v-if="options.length" class="field-label">已启用的域名（{{ options.length }}）
           <ZSelect :model-value="domains?.includes(domain) ? domain : ''" :options="options" aria-label="已启用的域名" placeholder="选择后填入收件域名" :disabled="disabled" @update:model-value="value => domain = String(value)" />
         </label>
         <span v-else-if="domains" class="muted" role="status">当前账号没有可用的收件域名</span>
       </div>
-      <label class="field-label">收件域名<ZInput v-model="domain" :maxlength="254" aria-label="收件域名" placeholder="example.com" :disabled="disabled" /><small>可手动填写或从上方选择。保存后与换绑后缀同步，验证码仍需手动输入。</small></label>
+      <label class="field-label">收件域名<ZInput v-model="domain" :maxlength="254" aria-label="收件域名" placeholder="example.com" :disabled="disabled" /><small>可手动填写或从上方选择。保存后与换绑后缀同步，授权站点和收件域名匹配时自动填入验证码。</small></label>
       <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>
       <div class="form-actions">
         <ZButton v-if="ready" type="primary" :disabled="disabled" :loading="pending === 'save'" @click="execute('save')">保存邮箱配置</ZButton>

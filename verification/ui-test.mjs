@@ -43,6 +43,11 @@ try {
           if (input.method === 'POST' && data.omniMailTimeoutSeconds !== undefined) omniMailTimeoutSeconds = data.omniMailTimeoutSeconds
           result = { emailSuffix, omniMailHost, omniMailTimeoutSeconds }
         }
+        else if (input.path === 'api/omnimail-session') {
+          if (data.action === 'status') result = { site: '' }
+          else if (data.action === 'code') result = { code: emailRecords.some(r => r.requestId === data.requestId && r.sourceAccountId === 'fixture') ? '123456' : '' }
+          else throw new Error('Unexpected OmniMail action')
+        }
         else if (input.path === 'api/omnimail-check') {
           if (data.host !== 'mail.example' || data.timeoutSeconds !== 6) throw new Error('Unexpected API address or timeout')
           result = data.accessToken || data.login ? { domains: ['custom.example', 'other.example'] } : { mailRefreshInterval: 30 }
@@ -129,8 +134,23 @@ try {
     }
     const changeButton = scope.getByRole('button', { name: '换绑 fixture@example.com', exact: true })
     const changeDialog = scope.getByRole('dialog', { name: '账户邮箱换绑', exact: true })
+    const frame = page.locator('iframe')
+    await frame.evaluate(e => { e.style.height = '3200px' })
     await changeButton.click()
     await changeDialog.getByText(/请先在.*保存邮箱后缀/).waitFor()
+    for (const y of [450, 1300]) {
+      await page.evaluate(y => window.scrollTo(0, y), y)
+      const center = page.viewportSize().height / 2
+      const frameBox = await frame.boundingBox()
+      await child.waitForFunction(expected => {
+        const rect = document.querySelector('[role=dialog]').getBoundingClientRect()
+        return Math.abs(rect.top + rect.height / 2 - expected) < 2
+      }, center - frameBox.y, { timeout: 3000 })
+      const box = await changeDialog.boundingBox()
+      assert.ok(Math.abs(box.y + box.height / 2 - center) < 2, JSON.stringify(box))
+    }
+    await page.locator('iframe').evaluate(e => { e.style.height = '970px' })
+    await page.evaluate(() => window.scrollTo(0, 0))
     assert.equal(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/email-begin').length), 0)
     await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
     await changeDialog.waitFor({ state: 'hidden' })
@@ -254,7 +274,7 @@ try {
     await scope.getByLabel('OmniMail 设备名称').fill('Example')
     await scope.getByLabel('OmniMail MFA 验证码').fill('123456')
     await scope.getByRole('button', { name: '登录并读取可用域名' }).click()
-    await scope.getByText('登录成功，本次设备会话已撤销').waitFor()
+    await scope.getByText('授权已保存，请确认收件域名并保存邮箱配置').waitFor()
     assert.deepEqual(await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/omnimail-check').at(-1).body).login),
       { email: 'admin@mail.example', password: ' mail password ', deviceName: 'Example', mfaCode: '123456' })
     assert.equal(await scope.getByLabel('OmniMail 邮箱密码').inputValue(), '')
@@ -367,26 +387,28 @@ try {
     assert.ok(await changeDialog.getByLabel('换绑新邮箱', { exact: true }).evaluate(e => e.readOnly))
     assert.equal(await changeDialog.getByLabel('换绑代理选择').count(), 0)
     assert.equal(await scope.locator('.email-side-column').count(), 0)
-    await changeDialog.getByLabel('换绑账号密码', { exact: true }).fill('fake-password')
-    await changeDialog.getByLabel('换绑账号 2FA 密钥').fill(pastedSecret)
+    assert.equal(await changeDialog.locator('input[type=password]').count(), 0)
+    await changeDialog.getByText(/自动从原账号备注读取/).waitFor()
     await changeDialog.getByRole('button', { name: '登录并发送换绑验证码' }).click()
     await changeDialog.getByRole('log', { name: '换绑进度日志' }).waitFor()
     const begin = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/email-begin').at(-1).body))
     assert.deepEqual(begin.sourceAccount, { id: 'fixture', endpoint: '' })
+    assert.ok(!('password' in begin || 'totpSecret' in begin))
     assert.equal(begin.proxyUrl, '')
     assert.equal(begin.outboundProxyId, '')
     await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
     await changeDialog.waitFor({ state: 'hidden' })
     assert.equal(await search.inputValue(), 'fixture')
     await changeButton.click()
-    await changeDialog.getByLabel('邮箱验证码', { exact: true }).fill('123456')
+    await changeDialog.getByText(/已自动填入验证码/).waitFor()
+    assert.equal(await changeDialog.getByLabel('邮箱验证码', { exact: true }).inputValue(), '123456')
     await changeDialog.getByRole('button', { name: '确认换绑并保存资料' }).click()
     await changeDialog.getByText('换绑成功', { exact: true }).waitFor()
-    assert.equal(await changeDialog.getByLabel('换绑后导入密码').inputValue(), '')
-    await changeDialog.getByLabel('换绑后导入密码').fill('fresh-password')
-    await changeDialog.getByLabel('换绑后导入 2FA 密钥').fill(pastedSecret)
+    assert.equal(await changeDialog.locator('input[type=password]').count(), 0)
     await changeDialog.getByRole('button', { name: '确认导入并同步配置' }).click()
     await changeDialog.getByText(/已核对导入配置/).waitFor()
+    const imported = await child.evaluate(() => JSON.parse(window.__calls.filter(c => c.path === 'api/import').at(-1).body))
+    assert.deepEqual(Object.keys(imported).sort(), ['changeRequestId', 'requestId'])
     await changeDialog.getByRole('button', { name: '关闭窗口' }).click()
     await changeDialog.waitFor({ state: 'hidden' })
     assert.equal(await search.inputValue(), 'fixture')

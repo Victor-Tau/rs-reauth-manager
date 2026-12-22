@@ -1,5 +1,4 @@
-//! A manually submitted single import after a confirmed email change.
-//! Read configuration from the original CPR record, never its login material.
+//! 换绑成功后手动导入新账号，原账号登录资料与配置快照分开处理
 use super::{Import, Settings, admin, fault, query};
 use gateway_plugin_sdk::{PluginFault, client::HostClient};
 use serde::Deserialize;
@@ -10,8 +9,6 @@ use serde_json::{Value, json};
 pub(super) struct Request {
     request_id: String,
     pub(super) change_request_id: String,
-    password: String,
-    totp_secret: String,
 }
 
 fn replace_address(text: &str, old: &str, new: &str) -> String {
@@ -39,7 +36,7 @@ async fn configuration(
     id: &str,
     old: &str,
     new: &str,
-) -> Result<Value, PluginFault> {
+) -> Result<(Value, String, String), PluginFault> {
     let data = admin(
         host,
         "GET",
@@ -76,44 +73,36 @@ async fn configuration(
         .as_str()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or(old);
-    let notes = a["notes"].as_str().unwrap_or_default();
-    let login_note = crate::notes_valid(a);
-    if !login_note && notes.contains("----") {
-        return Err(fault("原备注含有格式不明的登录资料，请核对后再导入"));
-    }
-    let notes = if login_note {
-        String::new()
-    } else {
-        replace_address(notes, old, new)
-    };
-    Ok(json!({
+    let (password, secret) = crate::login_from_notes(a)?;
+    let snapshot = json!({
         "id":id, "email":old, "workspace":a["accountId"], "user":a["userId"],
         "name":replace_address(name, old, new), "platformIcon":a["platformIcon"],
-        "loginNote":login_note, "transport":data["credentialConfiguration"]["transport"],
+        "transport":data["credentialConfiguration"]["transport"],
         "proxy":proxy, "endpoint":a["outboundProxyEndpoint"],
         "quotaSettings":a["quotaSettings"], "autoUseQuotaCredits":a["autoUseQuotaCredits"],
-        "settings":{"notes":notes, "enabled":a["enabled"], "concurrencyLimit":a["concurrencyLimit"],
+        "settings":{"notes":"", "enabled":a["enabled"], "concurrencyLimit":a["concurrencyLimit"],
             "weight":a["weight"], "modelAccess":a["modelAccess"], "groupIds":group_ids}
-    }))
+    });
+    Ok((snapshot, password.into(), secret.into()))
 }
 
 pub(super) async fn prepare(host: &HostClient, input: Request) -> Result<Import, PluginFault> {
     let (id, old, new) = crate::email_change::import_source(host, &input.change_request_id).await?;
-    let source = configuration(host, &id, &old, &new).await?;
+    let (source, password, totp_secret) = configuration(host, &id, &old, &new).await?;
     let invalid = || fault("原账号配置不支持导入");
     let settings: Settings =
         serde_json::from_value(source["settings"].clone()).map_err(|_| invalid())?;
     Ok(Import {
         request_id: input.request_id,
         email: new,
-        password: input.password,
-        totp_secret: input.totp_secret,
+        password,
+        totp_secret,
         name: source["name"].as_str().ok_or_else(invalid)?.into(),
         workspace_id: source["workspace"].as_str().ok_or_else(invalid)?.into(),
         transport: source["transport"].as_str().ok_or_else(invalid)?.into(),
         outbound_proxy_id: source["proxy"]["id"].as_str().unwrap_or_default().into(),
         login_proxy_url: String::new(),
-        save_login_notes: source["loginNote"] == true,
+        save_login_notes: true,
         settings,
         source,
     })
@@ -124,7 +113,7 @@ pub(super) async fn recheck(host: &HostClient, snapshot: &Value) -> Result<(), P
     if source.is_null() {
         return Ok(());
     }
-    let current = configuration(
+    let (current, _, _) = configuration(
         host,
         source["id"].as_str().unwrap_or_default(),
         source["email"].as_str().unwrap_or_default(),

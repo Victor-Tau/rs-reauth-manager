@@ -32,13 +32,14 @@ export function installPreview() {
       if (input.method === 'POST' && body.omniMailTimeoutSeconds !== undefined) omniMailTimeoutSeconds = body.omniMailTimeoutSeconds
       return encode({ emailSuffix, omniMailHost, omniMailTimeoutSeconds })
     }
+    if (input.path === 'api/omnimail-session') return encode({ site: '', code: '' })
     if (input.path === 'api/omnimail-check') throw new Error('预览模式不连接 OmniMail，请在插件中测试')
     if (input.path === 'api/email-begin') {
       if (!enabled) throw new Error('插件已关闭')
       if (!emailChanges.some(r => r.requestId === body.requestId)) {
         if (emailChanges.some(r => ['running', 'verifying'].includes(r.status))) throw new Error('换绑会话正在进行')
         emailChanges.push({ requestId: body.requestId, sourceAccountId: body.sourceAccount?.id, email: body.email, newEmail: body.newEmail, status: 'running', step: 'email_code', message: '模拟验证码已发送，输入任意六位数字完成模拟换绑，未访问真实账号', createdAt: Date.now(), hasCredentials: false })
-        emailCredentials.set(body.requestId, `${body.newEmail}----${body.password}----${body.totpSecret}`)
+        emailCredentials.set(body.requestId, body.sourceAccount ? `${body.newEmail}----preview----GEZDGNBVGY3TQOJQ` : `${body.newEmail}----${body.password}----${body.totpSecret}`)
       }
       return encode({ records: [...emailChanges].reverse() })
     }
