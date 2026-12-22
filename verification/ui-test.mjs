@@ -25,7 +25,7 @@ try {
       const scheduling = { enableAfterReauth: false, enableAfterLogoutReauth: false, enableAfterReviewReauth: false, enableAfterFreeFallback: false, enableAfterWorkspaceChange: false }
       const emailRecords = [], emailSecrets = new Map()
       window.__emailRecords = emailRecords
-      let emailSuffix = '', omniMailHost = ''
+      let emailSuffix = '', omniMailHost = '', omniMailTimeoutSeconds = 5
       let automation = { enabled: false, intervalMinutes: 15, cooldownMinutes: 1440, retryCount: 0, allGroups: true, groupIds: [], includeUngrouped: true, statuses: ['error'], allPlans: true, plans: [], enabledOnly: true }
       const account = { id: 'fixture', name: 'fixture', email: 'fixture@example.com', enabled: true, planType: 'free', status: 'error', accessTokenExpiresAt: null, proxy: null, notesValid: true, groups: [{ id: 'g1', name: '测试组' }, { id: 'g2', name: '共享组' }] }
       const accounts = [account, { ...account, id: 'second', email: 'second@example.com', status: 'quota_paused', groups: [{ id: 'g2', name: '共享组' }] }, { ...account, id: 'ungrouped', email: 'ungrouped@example.com', groups: [] }]
@@ -40,7 +40,12 @@ try {
         else if (input.path === 'api/email-settings') {
           if (input.method === 'POST') emailSuffix = data.emailSuffix
           if (input.method === 'POST' && data.omniMailHost !== undefined) omniMailHost = data.omniMailHost
-          result = { emailSuffix, omniMailHost }
+          if (input.method === 'POST' && data.omniMailTimeoutSeconds !== undefined) omniMailTimeoutSeconds = data.omniMailTimeoutSeconds
+          result = { emailSuffix, omniMailHost, omniMailTimeoutSeconds }
+        }
+        else if (input.path === 'api/omnimail-check') {
+          if (data.host !== 'mail.example' || data.timeoutSeconds !== 6) throw new Error('Unexpected API address or timeout')
+          result = data.accessToken ? { domains: ['custom.example', 'other.example'] } : { mailRefreshInterval: 30 }
         }
         else if (input.path === 'api/email-begin') {
           emailRecords.push({ requestId: data.requestId, email: data.email, newEmail: data.newEmail, status: 'running', step: 'email_code', message: '换绑验证码已发送，请输入新邮箱收到的验证码', createdAt: Date.now(), hasCredentials: false, logs: Array.from({ length: 60 }, (_, i) => ({ at: i + 1, message: `阶段 ${i} · 收到响应 · HTTP 200 · 耗时 ms 123` })) })
@@ -232,16 +237,35 @@ try {
     }
     await saveRules(Object.keys(rules).filter(key => key !== 'enableAfterLogoutReauth'))
     console.log(`PASS group filters, logout confirmation and reauth scheduling configuration at ${width}px`)
-    await scope.getByLabel('收件域名', { exact: true }).fill('custom.example')
-    await scope.getByLabel('OmniMail 站点地址', { exact: true }).fill('https://MAIL.example/')
+    const mailAddress = scope.getByLabel('OmniMail API 地址', { exact: true })
+    const mailToken = scope.getByLabel('OmniMail Access Token', { exact: true })
+    await mailAddress.fill('https://MAIL.example/api/')
+    await scope.getByLabel('OmniMail 请求超时').fill('6')
+    await scope.getByRole('button', { name: '测试连接', exact: true }).click()
+    await scope.getByText(/公开接口连接成功.*30/).waitFor()
+    await mailToken.fill('om_rt_invalid')
+    await scope.getByRole('button', { name: '读取可用域名' }).click()
+    await scope.getByText(/请填写以 om_at_/).waitFor()
+    assert.equal(await mailToken.inputValue(), '')
+    assert.equal(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/omnimail-check').length), 1)
+    await mailToken.fill('om_at_fixture')
+    await scope.getByRole('button', { name: '读取可用域名' }).click()
+    await scope.getByRole('combobox', { name: '已启用的域名' }).click()
+    await scope.getByRole('option', { name: 'custom.example', exact: true }).click()
+    assert.equal(await mailToken.inputValue(), '')
+    assert.equal(await scope.getByLabel('收件域名', { exact: true }).inputValue(), 'custom.example')
     await scope.getByRole('button', { name: '保存邮箱配置' }).click()
     await scope.getByText('邮箱配置已保存', { exact: true }).waitFor()
+    assert.deepEqual(await child.evaluate(() => JSON.parse(window.__calls.find(c => c.path === 'api/email-settings' && c.method === 'POST').body)), { emailSuffix: 'custom.example', omniMailHost: 'mail.example', omniMailTimeoutSeconds: 6 })
+    assert.ok(await child.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1))
+    console.log(`PASS OmniMail API test, temporary token, receiving domain selection and persistence at ${width}px`)
     await verifyImport(page, scope, child, width, errors)
     await scope.getByRole('button', { name: '账户邮箱换绑', exact: true }).click()
     await scope.getByRole('button', { name: '登录并发送换绑验证码', exact: true }).waitFor({ state: 'visible' })
     assert.equal(await scope.getByLabel('换绑原邮箱', { exact: true }).inputValue(), '')
     await scope.getByText(/OmniMail 站点.*mail.example/).waitFor()
     assert.equal(await scope.getByLabel('换绑邮箱后缀', { exact: true }).inputValue(), 'custom.example')
+    await page.screenshot({ path: resolve(root, `.cache/reauth-ui/email-${width}.png`), animations: 'disabled' })
     await scope.getByLabel('换绑邮箱后缀', { exact: true }).fill(' @BB.COM ')
     await scope.getByRole('button', { name: '保存邮箱后缀', exact: true }).click()
     await scope.getByText('邮箱后缀已保存为 bb.com', { exact: true }).waitFor()
@@ -280,12 +304,19 @@ try {
       const panels = [...document.querySelectorAll('.email-panel')].map(e => e.getBoundingClientRect().toJSON())
       const form = document.querySelector('.email-form-column').getBoundingClientRect().toJSON()
       const scrolls = [...document.querySelectorAll('.email-panel-scroll')].map(e => ({ height: e.clientHeight, scroll: e.scrollHeight, overflow: getComputedStyle(e).overflowY }))
-      return { panels, form, scrolls }
+      const config = document.querySelector('.email-config').getBoundingClientRect().toJSON()
+      return { panels, form, scrolls, config }
     })
     assert.equal(panelLayout.panels.length, 2)
     assert.ok(panelLayout.panels.every(p => p.height > 390 && p.height < 500))
     assert.equal(panelLayout.scrolls[0].overflow, 'auto'); assert.ok(panelLayout.scrolls[0].scroll > panelLayout.scrolls[0].height)
-    if (width === 1440) { assert.ok(panelLayout.panels[0].x > panelLayout.form.x); assert.ok(panelLayout.panels[0].width <= 430) }
+    if (width === 1440) {
+      assert.ok(panelLayout.panels[0].x > panelLayout.form.x)
+      assert.ok(panelLayout.panels[0].width <= 430)
+      assert.ok(panelLayout.config.x > panelLayout.panels[0].right)
+      assert.ok(Math.abs(panelLayout.config.y - panelLayout.panels[0].y) < 2)
+    } else assert.ok(panelLayout.config.y > panelLayout.panels[1].bottom)
+    assert.ok(await child.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1))
     await child.evaluate(() => { const r = window.__emailRecords[0]; window.__emailRecords.push({ ...r, requestId: 'older-attempt', status: 'failed', hasCredentials: false, createdAt: r.createdAt - 1000, logs: [{ at: 1, message: '历史失败阶段 · HTTP 403' }] }) })
     await scope.getByRole('button', { name: '刷新记录', exact: true }).click()
     assert.equal(await scope.getByLabel('换绑记录列表', { exact: true }).locator('article').count(), 1)

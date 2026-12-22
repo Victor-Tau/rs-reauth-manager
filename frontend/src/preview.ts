@@ -12,7 +12,7 @@ export function installPreview() {
   let enabled = true
   const emailChanges: EmailChangeRecord[] = []
   const emailCredentials = new Map<string, string>()
-  let emailSuffix = '', omniMailHost = ''
+  let emailSuffix = '', omniMailHost = '', omniMailTimeoutSeconds = 5
   let automation = defaultAutomation()
   let emailCodePolicy = 'wait'
   const scheduling = schedulingPolicy()
@@ -29,8 +29,10 @@ export function installPreview() {
     if (input.path === 'api/email-settings') {
       if (input.method === 'POST') emailSuffix = normalizeEmailSuffix(body.emailSuffix)
       if (input.method === 'POST' && body.omniMailHost !== undefined) omniMailHost = body.omniMailHost
-      return encode({ emailSuffix, omniMailHost })
+      if (input.method === 'POST' && body.omniMailTimeoutSeconds !== undefined) omniMailTimeoutSeconds = body.omniMailTimeoutSeconds
+      return encode({ emailSuffix, omniMailHost, omniMailTimeoutSeconds })
     }
+    if (input.path === 'api/omnimail-check') throw new Error('预览模式不连接 OmniMail，请在插件中测试')
     if (input.path === 'api/email-begin') {
       if (!enabled) throw new Error('插件已关闭')
       if (!emailChanges.some(r => r.requestId === body.requestId)) {

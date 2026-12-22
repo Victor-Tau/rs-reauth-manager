@@ -155,7 +155,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
 </script>
 
 <template>
-  <section class="settings-page" aria-label="账户邮箱换绑">
+  <section class="settings-page email-page" aria-label="账户邮箱换绑">
     <div><h2 class="page-title">账户邮箱换绑</h2><p class="muted">使用原邮箱、密码与 2FA 登录，将账户换绑到新邮箱，新邮箱换绑验证码由你手动输入</p></div>
     <Notice v-if="!props.enabled" tone="warning">请先开启页面顶部的插件总开关</Notice>
     <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>
@@ -235,19 +235,19 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
           </div>
         </div>
       </ZCard>
-      <div ref="configPanel" class="email-config">
-        <ZCard as="div" class="settings-card" title="一键换绑配置">
-          <div class="settings-fields">
-            <p class="muted">从账号重新授权页点击“换绑”会带入原邮箱。保存后缀后可自动生成目标地址，仍需手动登录并输入验证码。换绑成功后请在账号导入页手动导入，原账号及其配置将保留。</p>
-            <p v-if="omniMailHost" class="muted">OmniMail 站点　https://{{ omniMailHost }}（在参数配置中修改）</p>
-            <label class="field-label">换绑后缀<ZInput v-model="suffix" :maxlength="254" :disabled="busy || !settingsLoaded" placeholder="例如 bb.com，留空可取消自动填写" aria-label="换绑邮箱后缀" /><small>保留原邮箱 @ 前的部分，自动生成新邮箱，生成后仍可手动修改</small></label>
-            <p v-if="suffixPreview" class="muted">预览：{{ email || 'abc@icloud.com' }} → {{ suffixPreview }}</p>
-            <div class="form-actions"><ZButton :loading="busy" :disabled="busy || !settingsLoaded" @click="saveSuffix">保存邮箱后缀</ZButton><span class="muted">{{ suffix !== savedSuffix ? '后缀尚未保存' : savedSuffix ? `已保存：${savedSuffix}` : '未设置自动换绑后缀' }}</span></div>
-            <Notice v-if="suffixMessage" tone="success" role="status">{{ suffixMessage }}</Notice>
-          </div>
-        </ZCard>
-      </div>
     </aside>
+    <div ref="configPanel" class="email-config">
+      <ZCard as="div" class="settings-card" title="一键换绑配置">
+        <div class="settings-fields">
+          <p class="muted">从账号重新授权页点击“换绑”会带入原邮箱。保存后缀后可自动生成目标地址，仍需手动登录并输入验证码。换绑成功后请在账号导入页手动导入，原账号及其配置将保留。</p>
+          <p v-if="omniMailHost" class="muted">OmniMail 站点　https://{{ omniMailHost }}（在参数配置中修改）</p>
+          <label class="field-label">换绑后缀<ZInput v-model="suffix" :maxlength="254" :disabled="busy || !settingsLoaded" placeholder="例如 bb.com，留空可取消自动填写" aria-label="换绑邮箱后缀" /><small>保留原邮箱 @ 前的部分，自动生成新邮箱，生成后仍可手动修改</small></label>
+          <p v-if="suffixPreview" class="muted">预览：{{ email || 'abc@icloud.com' }} → {{ suffixPreview }}</p>
+          <div class="form-actions"><ZButton :loading="busy" :disabled="busy || !settingsLoaded" @click="saveSuffix">保存邮箱后缀</ZButton><span class="muted">{{ suffix !== savedSuffix ? '后缀尚未保存' : savedSuffix ? `已保存：${savedSuffix}` : '未设置自动换绑后缀' }}</span></div>
+          <Notice v-if="suffixMessage" tone="success" role="status">{{ suffixMessage }}</Notice>
+        </div>
+      </ZCard>
+    </div>
     </div>
     <ZDialog v-model="showDelete" title="删除换绑记录" :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
       <p>删除后无法恢复已保存的登录资料，请先复制需要保留的资料</p>
@@ -257,7 +257,8 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
 </template>
 
 <style scoped>
-.email-layout { display: grid; grid-template-columns: minmax(0, 620px) minmax(300px, 430px); gap: 20px; align-items: start; }
+.email-page { max-width: 1480px; }
+.email-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .94fr); gap: 20px; align-items: start; }
 .email-form-column, .email-side-column { display: grid; gap: 20px; min-width: 0; }
 .email-config { min-width: 0; overflow-wrap: anywhere; }
 .email-panel { min-width: 0; overflow: hidden; }
@@ -266,5 +267,9 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
 .email-account-record { display: grid; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--z-color-border); }
 .email-account-record p { margin: 0; }
 .email-logs { font-family: var(--z-font-family-code); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 900px) { .email-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1130px) {
+  .email-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .email-form-column { grid-column: 1 / -1; }
+}
+@media (max-width: 700px) { .email-layout { grid-template-columns: minmax(0, 1fr); } }
 </style>

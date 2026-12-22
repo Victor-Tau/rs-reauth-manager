@@ -6,6 +6,7 @@ mod email_change;
 mod host;
 mod importing;
 mod logout;
+mod omnimail;
 mod proxies;
 mod proxy_http;
 mod recovery;
@@ -297,6 +298,7 @@ fn registration() -> ManagementRegistration {
             ("GET", "api/email-changes"),
             ("GET", "api/email-settings"),
             ("POST", "api/email-settings"),
+            ("POST", "api/omnimail-check"),
             ("POST", "api/email-begin"),
             ("POST", "api/email-code"),
             ("POST", "api/email-cancel"),
@@ -1307,7 +1309,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .management(registration(), move |call| {
             let manager = Arc::clone(&manager);
             async move {
-                let result = handle(&mut *manager.lock().await, call).await;
+                let result = if call.request.path == "api/omnimail-check" {
+                    omnimail::check(manager, call).await
+                } else {
+                    handle(&mut *manager.lock().await, call).await
+                };
                 let (status, value) = match result {
                     Ok(value) => (200, value),
                     Err(error) => (400, json!({"error":{"message":error.message}})),

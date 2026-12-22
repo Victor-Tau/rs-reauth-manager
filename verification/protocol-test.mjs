@@ -274,7 +274,7 @@ const check = name => { passed++; console.log(`PASS ${name}`) }
 try {
   await start()
   check('RPC v7 handshake uses SDK default stage budgets')
-  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 24); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-phone')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
+  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 25); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/omnimail-check')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-phone')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
   const largeContext = { method: 'GET', uri: '/plugin/api/jobs', http_version: 'HTTP/1.1', headers: [{ name: 'x-fixture', value: Buffer.alloc(70000, 'x').toString('base64') }], peer_addr: null, client_ip: null }
   const contextual = await call('management.handle', { method: 'GET', path: 'api/jobs', query: '', content_type: null, headers: [] }, Buffer.alloc(0), 'management', largeContext)
   assert.equal(contextual.result.status, 200); assert.ok(!contextual.payload.includes('fixture-private-context')); check('RPC v7 carries large request context separately from metadata and business JSON')
@@ -968,6 +968,21 @@ try {
   assert.deepEqual((await request('email-settings')).value, { emailSuffix: 'bb.com' })
   check('Email suffix settings use the manifest object schema, reject invalid domains, normalize input and survive restart')
 
+  const probe = { host: 'mail.example', timeoutSeconds: 6 }
+  const mailApiSettings = { ...mailSettings, omniMailTimeoutSeconds: 6 }
+  assert.deepEqual((await request('email-settings', mailApiSettings)).value, mailApiSettings)
+  assert.equal((await request('email-settings', { ...mailApiSettings, accessToken: 'om_at_fixture' })).status, 400)
+  assert.equal((await request('email-settings', { ...mailApiSettings, omniMailTimeoutSeconds: 11 })).status, 400)
+  assert.deepEqual((await request('email-settings', { emailSuffix: 'bb.com' })).value, { ...mailApiSettings, emailSuffix: 'bb.com' })
+  const persisted = records.get('email-settings')
+  for (const invalid of [{ host: '127.0.0.1' }, { host: 'mail.example/api' }, { timeoutSeconds: 0 }, { accessToken: 'om_rt_fixture' }, { accessToken: 'om_at_a\n' }, { path: '/custom' }])
+    assert.equal((await request('omnimail-check', { ...probe, ...invalid })).status, 400)
+  assert.deepEqual((await request('omnimail-check', probe)).value, { mailRefreshInterval: 30 })
+  assert.deepEqual((await request('omnimail-check', { ...probe, accessToken: 'om_at_fixture' })).value, { domains: ['example.com'] })
+  assert.equal(records.get('email-settings'), persisted)
+  assert.ok(!JSON.stringify(persisted).includes('om_at_fixture'))
+  check('OmniMail checks use temporary credentials, validate timeouts and preserve settings on suffix updates')
+
   const emailBody = (prefix = 'email_login') => ({ requestId: randomUUID(), email: `${prefix}@example.com`, password: 'fixture-password', totpSecret: 'GEZDGNBVGY3TQOJQ', newEmail: `${prefix}_new@example.com`, proxyUrl: 'http://fixture:pass@127.0.0.1:21001' })
   const emailRecord = id => records.get('email-changes').value.records.find(r => r.requestId === id)
   async function emailWait(id, predicate) {
@@ -1031,7 +1046,7 @@ try {
   assert.equal((await request('email-code', { requestId: cancelEmail.requestId, code: '445566' })).status, 400)
   await request('email-delete', { requestId: emailStart.requestId }); assert.equal(emailRecord(emailStart.requestId), undefined)
   check('Email records survive restart, pending confirmation becomes review, disabling kills the session, and completed records can be deleted')
-  assert.deepEqual((await request('email-settings', { emailSuffix: '' })).value, { emailSuffix: '' })
+  assert.deepEqual((await request('email-settings', { emailSuffix: '' })).value, { ...mailApiSettings, emailSuffix: '' })
   assert.ok(records.get('email-changes').value.records.some(r => r.requestId === lostEmail.requestId && r.credentials))
   check('Clearing the saved suffix while disabled preserves existing email-change history and credentials')
 

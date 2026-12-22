@@ -7,41 +7,11 @@ import { ZCheckbox } from '@codex-proxy/ui/checkbox'
 import { ZSelect } from '@codex-proxy/ui/select'
 import { ZInput } from '@codex-proxy/ui/input'
 import { ZSwitch } from '@codex-proxy/ui/switch'
-import { normalizeEmailSuffix } from '../utilities/emailSuffix'
+import OmniMailSettings from './OmniMailSettings.vue'
 import { api } from '../api'
 import { defaultAutomation, schedulingPolicy } from '../types'
 import type { Account, AccountGroup, EmailCodePolicy } from '../types'
 import { planKey, planLabel, statusText } from '../format'
-const mailDomain = ref(''), mailHost = ref(''), mailReady = ref(false), mailSaving = ref(false)
-const mailError = ref(''), mailSaved = ref(false)
-async function loadMail() {
-  mailError.value = ''
-  try {
-    const settings = await api.emailSettings()
-    mailDomain.value = settings.emailSuffix
-    mailHost.value = settings.omniMailHost || ''
-    mailReady.value = true
-  } catch (e) { mailError.value = (e as Error).message }
-}
-onMounted(loadMail)
-async function saveMail() {
-  if (!mailReady.value || mailSaving.value) return
-  mailSaving.value = true
-  mailError.value = ''
-  try {
-    const domain = normalizeEmailSuffix(mailDomain.value)
-    let host: string
-    try {
-      if (mailHost.value.includes('@')) throw new Error()
-      host = normalizeEmailSuffix(mailHost.value.trim().replace(/^https:\/\//i, '').replace(/\/$/, ''))
-    } catch { throw new Error('请填写 OmniMail 站点域名，例如 mail.example.com') }
-    const settings = await api.saveEmailSettings(domain, host)
-    mailDomain.value = settings.emailSuffix
-    mailHost.value = settings.omniMailHost || ''
-    mailSaved.value = true
-  } catch (e) { mailError.value = (e as Error).message }
-  finally { mailSaving.value = false }
-}
 const props = defineProps<{ enabled: boolean; accounts: Account[] }>()
 const emit = defineEmits<{ saved: [] }>()
 const config = ref(defaultAutomation()), groups = ref<AccountGroup[]>([])
@@ -96,25 +66,11 @@ onMounted(load)
 </script>
 <template>
   <section class="settings-page" aria-label="重新授权参数配置">
-    <div><h2 class="page-title">参数配置</h2><p class="muted">管理重新授权规则和自动扫描范围</p></div>
+    <div><h2 class="page-title">参数配置</h2><p class="muted">配置 OmniMail 邮箱 API、重新授权规则和自动扫描范围</p></div>
     <Notice v-if="!enabled" tone="warning">插件总开关已关闭，保存配置后，仍须开启总开关才能执行</Notice>
     <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>
     <div v-if="loading || error"><ZButton :loading="loading" @click="load">读取配置与分组</ZButton></div>
-    <ZCard as="div" class="settings-card" title="自建域名邮箱（OmniMail）">
-      <p class="muted">收件域名与换绑页的邮箱后缀同步。站点地址用于手动查收验证码，不读取邮件或保存邮箱密码。</p>
-      <form class="settings-fields" @submit.prevent="saveMail" @input="mailSaved = false">
-        <div class="form-grid">
-          <label class="field-label">收件域名<ZInput v-model="mailDomain" aria-label="收件域名" placeholder="example.com" :disabled="!mailReady || mailSaving" /></label>
-          <label class="field-label">OmniMail 站点地址<ZInput v-model="mailHost" aria-label="OmniMail 站点地址" placeholder="https://mail.example.com" :disabled="!mailReady || mailSaving" /></label>
-        </div>
-        <Notice v-if="mailError" tone="danger">{{ mailError }}</Notice>
-        <div class="form-actions">
-          <ZButton v-if="mailReady" :loading="mailSaving" @click.prevent="saveMail">保存邮箱配置</ZButton>
-          <ZButton v-else-if="mailError" @click.prevent="loadMail">重新读取邮箱配置</ZButton>
-          <span v-if="mailSaved" class="success" role="status">邮箱配置已保存</span>
-        </div>
-      </form>
-    </ZCard>
+    <OmniMailSettings />
     <form v-if="!loading" @submit.prevent="save">
       <fieldset :disabled="saving || !ready" class="settings-fields">
         <ZCard as="div" class="settings-card" title="重新授权后启用账号">

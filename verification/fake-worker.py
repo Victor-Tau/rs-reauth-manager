@@ -9,6 +9,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "protocol"))
 from runner import authorization
 
 data = json.loads(sys.stdin.readline())
+if "host" in data and "timeoutSeconds" in data:
+    assert data["host"] == "mail.example"
+    assert data["timeoutSeconds"] == 6
+    if "accessToken" in data:
+        assert data["accessToken"] == "om_at_fixture"
+        print(json.dumps({"domains": ["example.com"]}))
+    else:
+        print(json.dumps({"mailRefreshInterval": 30}))
+    sys.exit(0)
 
 
 def managed_roundtrip():

@@ -1,10 +1,15 @@
 import type { SchedulingPolicy, EmailCodePolicy, AutomationConfig, ImportRequest, EmailChangeRequest } from '../../types'
 import { request } from '../request'
-import { parseAccounts, parseConfig, parseJobs, parseTick, parseOptions, parseEmailChanges, parseEmailCredentials, parseEmailSettings } from '../schemas/reauth'
+import { parseAccounts, parseConfig, parseJobs, parseTick, parseOptions, parseEmailChanges, parseEmailCredentials, parseEmailSettings, parseMailConfig, parseMailDomains } from '../schemas/reauth'
 
 export const api = {
   emailSettings: () => request('GET', 'api/email-settings').then(parseEmailSettings),
-  saveEmailSettings: (emailSuffix: string, omniMailHost?: string) => request('POST', 'api/email-settings', { emailSuffix, omniMailHost }).then(parseEmailSettings),
+  saveEmailSettings: (emailSuffix: string, omniMailHost?: string, omniMailTimeoutSeconds?: number) =>
+    request('POST', 'api/email-settings', { emailSuffix, omniMailHost, omniMailTimeoutSeconds }).then(parseEmailSettings),
+  checkMailConfig: (host: string, timeoutSeconds: number) =>
+    request('POST', 'api/omnimail-check', { host, timeoutSeconds }).then(parseMailConfig),
+  mailDomains: (host: string, timeoutSeconds: number, accessToken: string) =>
+    request('POST', 'api/omnimail-check', { host, timeoutSeconds, accessToken }).then(parseMailDomains),
   emailChanges: () => request('GET', 'api/email-changes').then(parseEmailChanges),
   emailBegin: (input: EmailChangeRequest) => request('POST', 'api/email-begin', input).then(parseEmailChanges),
   emailCode: (requestId: string, code: string) => request('POST', 'api/email-code', { requestId, code }).then(parseEmailChanges),

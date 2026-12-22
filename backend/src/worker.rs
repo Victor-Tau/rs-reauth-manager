@@ -336,6 +336,15 @@ impl Runtime {
         self.ready = true;
         Ok(())
     }
+    pub fn omnimail_command(&mut self) -> Result<Command, PluginFault> {
+        #[cfg(debug_assertions)]
+        if let Some(command) = test_command() {
+            return Ok(command);
+        }
+        let mut command = self.python()?;
+        command.args(["-P", "-m", "omnimail"]);
+        Ok(command)
+    }
     fn command(&mut self) -> Result<Command, PluginFault> {
         #[cfg(debug_assertions)]
         if let Some(command) = test_command() {

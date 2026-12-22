@@ -1,5 +1,6 @@
 import type { Account, Job, EmailCodePolicy, AutomationConfig, Options, EmailChangeRecord } from '../../types'
 import { schedulingKeys, schedulingPolicy, type SchedulingPolicy } from '../../types'
+import { normalizeEmailSuffix } from '../../utilities/emailSuffix'
 import { isRecord } from '../request'
 
 function parseEmailCodePolicy(value: unknown): EmailCodePolicy {
@@ -94,11 +95,25 @@ export function parseEmailCredentials(value: unknown): string {
   if (!isRecord(value) || typeof value.credentials !== 'string' || value.credentials.length > 2000) throw new Error('换绑资料格式无效')
   return value.credentials
 }
-export function parseEmailSettings(value: unknown): { emailSuffix: string; omniMailHost?: string } {
+export function parseEmailSettings(value: unknown) {
   if (!isRecord(value) || typeof value.emailSuffix !== 'string' || value.emailSuffix.length > 253) throw new Error('邮箱后缀设置格式无效')
-  if (value.omniMailHost !== undefined) {
-    if (typeof value.omniMailHost !== 'string' || value.omniMailHost.length > 253) throw new Error('OmniMail 站点域名无效')
-    return { emailSuffix: value.emailSuffix, omniMailHost: value.omniMailHost }
-  }
-  return { emailSuffix: value.emailSuffix }
+  const { emailSuffix, omniMailHost, omniMailTimeoutSeconds } = value
+  if (omniMailHost !== undefined && (typeof omniMailHost !== 'string' || omniMailHost.length > 253))
+    throw new Error('OmniMail 站点域名无效')
+  if (omniMailTimeoutSeconds !== undefined && (typeof omniMailTimeoutSeconds !== 'number' || !Number.isInteger(omniMailTimeoutSeconds) || omniMailTimeoutSeconds < 2 || omniMailTimeoutSeconds > 10))
+    throw new Error('OmniMail 超时设置无效')
+  return { emailSuffix, ...(omniMailHost !== undefined && { omniMailHost }), ...(omniMailTimeoutSeconds !== undefined && { omniMailTimeoutSeconds }) }
+}
+
+export function parseMailConfig(value: unknown) {
+  if (!isRecord(value) || typeof value.mailRefreshInterval !== 'number' || ![0, 5, 10, 30, 60, 120].includes(value.mailRefreshInterval))
+    throw new Error('OmniMail 公开配置格式无效')
+  return value.mailRefreshInterval
+}
+
+export function parseMailDomains(value: unknown): string[] {
+  if (!isRecord(value) || !Array.isArray(value.domains) || value.domains.length > 256 ||
+      !value.domains.every(d => typeof d === 'string' && d && normalizeEmailSuffix(d) === d))
+    throw new Error('OmniMail 收件域名格式无效')
+  return value.domains
 }
