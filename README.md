@@ -53,7 +53,9 @@ RS 网关独立插件，支持手动及按条件自动重新授权，也支持�
 
 也可以使用 GitHub 来源安装，仓库填写 `Victor-Tau/rs-reauth-manager`，标签可填写 `v0.14.50` 或留空查询最新已公开发行版，选择插件 `.tar.gz` 附件，不是 GitHub 自动生成的 Source code 归档
 
-本仓库发布 Victor-Tau 维护的 0.13 及之后系列，安装与升级请使用本仓库的 Releases，不要使用上游项目中的旧发行版。
+从 v0.14.50 起，Victor-Tau 在本仓库独立维护和发布插件。项目源自 [Lemon-57/rs-reauth-manager](https://github.com/Lemon-57/rs-reauth-manager)，沿用 [MIT 许可](LICENSE) 并保留原提交历史。
+
+**旧版下载** 请前往 [旧仓库 Releases](https://github.com/Victor-Tau/rs-reauth-manager-legacy/releases)。通过 GitHub 来源安装 v0.14.49 及更早版本时，仓库填写 `Victor-Tau/rs-reauth-manager-legacy`，并指定对应标签。新仓库保留历史标签，旧版安装包和 [历史 PR](https://github.com/Victor-Tau/rs-reauth-manager-legacy/pulls) 留在旧仓库。
 
 仓库只维护 `main` 分支，后续修复与宿主适配统一合入 `main`；历史版本通过标签和 Releases 保留，不再创建独立发行分支。所有编译均通过 [GitHub Actions 远程构建与发布](#远程构建与发布) 完成。
 
@@ -290,7 +292,7 @@ RS 网关独立插件，支持手动及按条件自动重新授权，也支持�
 
 ## 0.14.0 批量导入、默认工作区与诊断改进
 
-- 合入 [LanQin996 的 PR #2](https://github.com/Victor-Tau/rs-reauth-manager/pull/2)，宿主范围仍为 `>=3.44.0, <3.45.0`，SDK 与 `cpr-plugin` 提交不变
+- 合入 [LanQin996 的 PR #2](https://github.com/Victor-Tau/rs-reauth-manager-legacy/pull/2)，宿主范围仍为 `>=3.44.0, <3.45.0`，SDK 与 `cpr-plugin` 提交不变
 - 新增批量导入：勾选“批量导入（一行一个账号）”后每批 1–100 个账号，入队前整批校验格式、重复邮箱及已有 OAuth 账号；按行串行执行，单号失败不阻止后续账号，不自动重试；排队的登录资料只保存在插件进程内存，进程重启后剩余任务标为中断，不重放
 - 新账号导入未填写工作区 ID 时，默认按上游返回列表选择首个工作区（不区分 Team 或个人套餐），仍需通过授权与回调 state 校验；手动指定时不改选。原账号重新授权仍严格匹配原工作区
 - 粘贴登录资料时忽略首尾空白及末尾换行，密码字段中的空格保持不变
@@ -308,7 +310,7 @@ RS 网关独立插件，支持手动及按条件自动重新授权，也支持�
 
 - SDK 与 `cpr-plugin` 固定到 v3.43.0 提交 `402bc37fbb5c83378cc83cec89e9fa251e4a99c1`，宿主范围为 `>=3.43.0, <3.44.0`；官方 UI 升级到 0.9.0，沿用宿主主题变量
 - 已核对 3.41.2 至 3.43.0 的公开接口：SDK 的运行设置队列字段调整未被本插件使用，账号接口新增的额度点数字段不影响现有读取与局部更新；浏览器桥新增外链确认方法，现有请求接口兼容；RPC v7、管理能力 v2 与维护能力 v1 不变
-- 合入 [LanQin996 的 PR #1](https://github.com/Victor-Tau/rs-reauth-manager/pull/1)：重新授权、自动扫描与退出所有登录沿用账号的显式直连设置，前端允许直连账号操作；已绑定代理仍校验启用状态、精确关联和 revision，代理异常不降级为直连
+- 合入 [LanQin996 的 PR #1](https://github.com/Victor-Tau/rs-reauth-manager-legacy/pull/1)：重新授权、自动扫描与退出所有登录沿用账号的显式直连设置，前端允许直连账号操作；已绑定代理仍校验启用状态、精确关联和 revision，代理异常不降级为直连
 - 保留账号身份、配置与凭据版本检查、自动授权冷却和不确定结果保护，使用 glibc 2.28 目标重新编译；升级不会自动重新授权账号
 - 统一在 `main` 维护源码，旧版本标签与发行包保留
 

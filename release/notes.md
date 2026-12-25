@@ -1,5 +1,7 @@
 # v0.14.50
 
+这是 [Victor-Tau 独立仓库](https://github.com/Victor-Tau/rs-reauth-manager) 的首个版本。GitHub 来源安装地址保持不变。v0.14.49 及更早版本的安装包见 [旧仓库 Releases](https://github.com/Victor-Tau/rs-reauth-manager-legacy/releases)。
+
 - 统一通过 GitHub Actions 远程编译、测试和打包。新版本标签必须指向 `main` 历史中的提交，且与插件清单、前后端版本和发行说明一致。
 - 恢复上个版本跳过的离线回归测试。校验和启动检查通过后，工作流自动发布 Linux x86_64 安装包和 SHA-256 校验文件。
 - 插件功能和兼容范围保持不变。需要 glibc 2.28+，宿主范围为 `>=3.69.0-rc.4, <=3.70.0`。尚未验证真实宿主安装及账号流程。
@@ -316,7 +318,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 同一任务只提交一次邮箱验证码。验证码不会写入任务日志，账号身份、工作区、回调 state 与凭据版本校验继续生效。
 - 兼容 CPR `>=3.53.1, <3.54.0`，Linux x86_64、glibc 2.28+。
 
-在 CPR 插件管理中上传本页的 `.tar.gz`，或选择 GitHub 来源 `Victor-Tau/rs-reauth-manager` 和标签 `v0.14.15`。本次发行按要求仅编译和打包，未执行测试。
+在 CPR 插件管理中上传本页的 `.tar.gz`，或选择 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy` 和标签 `v0.14.15`。本次发行按要求仅编译和打包，未执行测试。
 
 # 账号重新授权 v0.14.14
 
@@ -324,7 +326,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 仅在原邮箱、用户、工作区、OAuth subject 和凭据版本核对通过后写回原账号，保留账号的启用状态和设置。没有独立 subject 记录的旧账号可用已保存的 ID 令牌核对。
 - 兼容 CPR `>=3.53.1, <3.54.0`，Linux x86_64、glibc 2.28+。升级不会自动登录账号或重放旧任务。
 
-从本页下载插件 `.tar.gz` 与 `.sha256`，或在 CPR 以 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.14` 升级。本次未执行真实账号验证。
+从本页下载插件 `.tar.gz` 与 `.sha256`，或在 CPR 以 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.14` 升级。本次未执行真实账号验证。
 
 # 账号重新授权 v0.14.13
 
@@ -342,7 +344,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 
 最终安装包通过 7 项文件摘要及包内全部协议源码一致性校验，最高 GLIBC_2.28 依赖、RPC v7、内置 Python 自检、私有运行目录复用和退出清理均已通过。
 
-离线模拟验证不使用抓包中的真实账号或凭据，未执行真实账号换绑。请从本页下载插件 `.tar.gz` 与 `.sha256`，或使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.13` 升级。
+离线模拟验证不使用抓包中的真实账号或凭据，未执行真实账号换绑。请从本页下载插件 `.tar.gz` 与 `.sha256`，或使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.13` 升级。
 
 # 账号重新授权 v0.14.12
 
@@ -361,7 +363,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 
 验证通过：116 项 Python 离线测试、15 项 Rust 测试、92 个宿主协议场景、22 个宿主桥场景、25 个批量任务场景、697 项源码约定检查，以及 1440px / 390px 浏览器回归。最终安装包通过文件摘要、包内全部协议源码一致性、最高 GLIBC_2.28 依赖、RPC v7、内置 Python 自检和私有运行目录复用及清理验证。
 
-下载插件 `.tar.gz` 与 `.tar.gz.sha256`，核对摘要后升级；GitHub 来源 `Victor-Tau/rs-reauth-manager`，标签 `v0.14.12`，选择插件安装包附件。
+下载插件 `.tar.gz` 与 `.tar.gz.sha256`，核对摘要后升级；GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`，标签 `v0.14.12`，选择插件安装包附件。
 
 # 账号重新授权 v0.14.11
 
@@ -376,7 +378,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 
 验证通过：102 项 Python 测试、15 项 Rust 测试、92 个协议场景、22 个宿主桥场景、25 个批量任务场景、697 项源码约定，以及 1440px / 390px 浏览器回归。最终安装包通过 7 个文件摘要及协议源码一致性校验、最高 GLIBC_2.28 依赖检查、RPC v7 与内置 Python 自检、换绑历史对象写入和后缀设置写入读回、私有运行目录清理检查。使用离线模拟数据，尚未使用真实账号执行换绑。
 
-下载插件 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后升级；GitHub 来源安装可填写 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.11`，选择插件安装包附件。
+下载插件 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后升级；GitHub 来源安装可填写 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.11`，选择插件安装包附件。
 
 # 账号重新授权 v0.14.10
 
@@ -395,7 +397,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 
 安装包已通过 7 个文件摘要、包内协议源码一致性、最高 `GLIBC_2.28` 依赖检查，以及 RPC v7 握手、内置 Python 自检、邮箱换绑路由、0700 私有运行目录复用和退出清理冒烟验证。
 
-下载插件 `.tar.gz` 与 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.10`，选择插件 `.tar.gz` 附件。
+下载插件 `.tar.gz` 与 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.10`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.9
 
@@ -403,7 +405,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 重新授权遇到“无法匹配原账号工作区”时，任务日志新增“核对工作区绑定”一行（只含数量与是/否，不含 ID），用于定位原因
 - 宿主兼容范围不变：`>=3.53.1, <3.54.0`；Linux x86_64 安装包仍要求 glibc 2.28+，升级不会自动重新授权账号
 
-下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.9`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.9`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.8
 
@@ -413,7 +415,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 强制写回对话框与导入页的工作区选项同时显示名称和 id（名称缺失时仅显示 id）
 - 宿主兼容范围不变：`>=3.53.1, <3.54.0`；Linux x86_64 安装包仍要求 glibc 2.28+，升级不会自动重新授权账号
 
-下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.8`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.8`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.7
 
@@ -423,7 +425,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 已核对 3.52.2 至 3.53.1 的差异：插件 SDK 与 `cpr-plugin` 源码无变化（仅文档调整），RPC v7、管理能力 v2、维护能力 v1 和浏览器桥 v2 保持兼容。
 - Linux x86_64 安装包继续以 `x86_64-unknown-linux-gnu.2.28` 构建，要求 glibc 2.28+；升级不会自动重新授权账号。
 
-下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.7`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.7`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.6
 
@@ -433,7 +435,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 已核对 3.51.0 至 3.52.2 的差异：插件 SDK 与 `cpr-plugin` 无变化，RPC v7、管理能力 v2、维护能力 v1 和浏览器桥 v2 保持兼容；`@codex-proxy/ui` 仍为 0.12.0。
 - Linux x86_64 安装包继续以 `x86_64-unknown-linux-gnu.2.28` 构建，要求 glibc 2.28+；升级不会自动重新授权账号。
 
-下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.6`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.6`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.5
 
@@ -444,7 +446,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 官方 `@codex-proxy/ui` 更新至 0.12.0。
 - Linux x86_64 安装包继续以 `x86_64-unknown-linux-gnu.2.28` 构建，要求 glibc 2.28+；升级不会自动重新授权账号。
 
-下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.5`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.5`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.4
 
@@ -455,7 +457,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 官方 `@codex-proxy/ui` 仍为 0.11.0。
 - Linux x86_64 安装包继续以 `x86_64-unknown-linux-gnu.2.28` 构建，要求 glibc 2.28+；升级不会自动重新授权账号。
 
-下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.4`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.4`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.3
 
@@ -466,7 +468,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 官方 `@codex-proxy/ui` 更新至 0.11.0，与 CPR 3.48.0 的界面组件同步。
 - Linux x86_64 安装包继续以 `x86_64-unknown-linux-gnu.2.28` 构建，要求 glibc 2.28+；升级不会自动重新授权账号。
 
-下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.3`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.3`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.2
 
@@ -483,7 +485,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 最终安装包通过 7 个文件摘要、包内协议源码一致性、RPC v7 握手、内置 Python 自检、0700 私有运行目录复用及退出清理检查，最高 glibc 依赖为 `GLIBC_2.28`。
 - 使用模拟宿主及离线数据验证，尚未完成用户实际账号的完整链路验收；普通 ChatGPT 网页登录成功不保证本次 CPR OAuth 授权无需额外验证。若上游继续要求人工验证，本修复不会将其视为已完成授权。
 
-下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.2`，选择插件 `.tar.gz` 附件。建议先使用一个测试账号核对新日志及结果。
+下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中升级；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.2`，选择插件 `.tar.gz` 附件。建议先使用一个测试账号核对新日志及结果。
 
 # 账号重新授权 v0.14.1
 
@@ -500,11 +502,11 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 安装包已通过 7 个文件摘要校验、协议源码一致性检查、RPC v7 握手、内置 Python 自检、0700 私有运行目录复用与退出清理验证；最高 glibc 依赖为 `GLIBC_2.28`。
 - 使用模拟宿主及离线数据验证，尚未完成 CPR 3.45.1 实际安装与真实账号完整链路验收。
 
-下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中安装；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.1`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中安装；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.1`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.14.0
 
-新增批量导入，导入默认选择首个工作区，并改进粘贴与并发诊断。合入 [LanQin996 的 PR #2](https://github.com/Victor-Tau/rs-reauth-manager/pull/2)，宿主范围仍为 `>=3.44.0, <3.45.0`，SDK 与 `cpr-plugin` 仍固定在 [Codex Proxy RS 3.44.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.44.0) 提交 `c622f085748f812936a7371fcc85d1621fa72ca8`。
+新增批量导入，导入默认选择首个工作区，并改进粘贴与并发诊断。合入 [LanQin996 的 PR #2](https://github.com/Victor-Tau/rs-reauth-manager-legacy/pull/2)，宿主范围仍为 `>=3.44.0, <3.45.0`，SDK 与 `cpr-plugin` 仍固定在 [Codex Proxy RS 3.44.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.44.0) 提交 `c622f085748f812936a7371fcc85d1621fa72ca8`。
 
 - **批量导入**：勾选“批量导入（一行一个账号）”，粘贴 `邮箱----密码----2FA`，每批 1–100 个账号。入队前整批校验格式、重复邮箱及已有 OAuth 账号，错误按行号提示且不回显登录资料。按行串行执行，共用代理、分组及其他参数，账号名称使用各自邮箱；单号失败不阻止后续账号，不自动重试；可停止导入及当前队列。
 - 排队中的密码、2FA 和代理认证只保存在插件进程内存，不写入任务状态、日志或浏览器存储；关闭插件或取消时清除，进程重启后剩余任务标为中断，资料不恢复、不重放。
@@ -516,7 +518,7 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 安装包已通过 7 个文件摘要校验、RPC v7 握手、内置 Python 自检、私有运行目录复用与退出清理检查；最高 glibc 依赖为 `GLIBC_2.28`。
 - 使用模拟宿主及离线数据验证，尚未完成 CPR 3.44.0 实际安装与真实账号批量导入完整链路验收。
 
-下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中安装；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.14.0`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中安装；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.14.0`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.13.13
 
@@ -532,14 +534,14 @@ CPR 3.53.x 请继续使用 v0.14.15。
 - 安装包已通过 7 个文件摘要校验、RPC v7 握手、内置 Python 自检、私有运行目录复用与退出清理检查；最高 glibc 依赖为 `GLIBC_2.28`。
 - 使用模拟宿主及离线数据验证，尚未完成 CPR 3.44.0 实际安装与真实账号完整链路验收。
 
-下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中安装；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager`、标签 `v0.13.13`，选择插件 `.tar.gz` 附件。
+下载 `.tar.gz` 和 `.tar.gz.sha256`，核对摘要后在 CPR 插件管理中安装；也可使用 GitHub 来源 `Victor-Tau/rs-reauth-manager-legacy`、标签 `v0.13.13`，选择插件 `.tar.gz` 附件。
 
 # 账号重新授权 v0.13.12
 
 适配 [Codex Proxy RS 3.43.0](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.43.0)，使用固定提交 `402bc37fbb5c83378cc83cec89e9fa251e4a99c1` 的公开插件 SDK 与 `cpr-plugin` 重新编译、打包。
 
 - 宿主兼容范围为 `>=3.43.0, <3.44.0`；CPR 3.41.2 及以上的 3.41.x 请继续使用 v0.13.11。
-- 合入 [LanQin996 的 PR #1](https://github.com/Victor-Tau/rs-reauth-manager/pull/1)，修复显式直连账号无法重新授权、自动扫描被跳过及无法退出所有登录的问题。沿用账号原出站设置，代理异常不降级为直连，保留精确账号关联、代理 revision、身份和凭据版本检查、冷却与不确定结果保护。
+- 合入 [LanQin996 的 PR #1](https://github.com/Victor-Tau/rs-reauth-manager-legacy/pull/1)，修复显式直连账号无法重新授权、自动扫描被跳过及无法退出所有登录的问题。沿用账号原出站设置，代理异常不降级为直连，保留精确账号关联、代理 revision、身份和凭据版本检查、冷却与不确定结果保护。
 - 官方 UI 升级到 0.9.0，使用公开组件及宿主主题变量。已核对 SDK 运行设置字段、账号额度点数字段及浏览器桥外链确认能力的变化；插件现有接口保持兼容，RPC v7、管理能力 v2、维护能力 v1 和浏览器桥 v2 不变。
 - Linux x86_64 安装包使用 `cargo zigbuild --target x86_64-unknown-linux-gnu.2.28` 构建，内置 Python 协议运行环境，附 SHA-256 校验文件。
 - 源码统一在 `main` 维护，历史版本标签与 Releases 保留。升级不会自动重新授权账号。
