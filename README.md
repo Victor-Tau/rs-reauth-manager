@@ -51,16 +51,16 @@ RS 网关独立插件，支持手动及按条件自动重新授权，也支持�
 
 在 [Releases](https://github.com/Victor-Tau/rs-reauth-manager/releases) 下载对应版本的 `.tar.gz` 与 `.sha256`，核对摘要后，在 RS 的插件管理中上传安装
 
-也可以使用 GitHub 来源安装，仓库填写 `Victor-Tau/rs-reauth-manager`，标签可填写 `v0.14.45` 或留空查询最新已公开发行版，选择插件 `.tar.gz` 附件，不是 GitHub 自动生成的 Source code 归档
+也可以使用 GitHub 来源安装，仓库填写 `Victor-Tau/rs-reauth-manager`，标签可填写 `v0.14.50` 或留空查询最新已公开发行版，选择插件 `.tar.gz` 附件，不是 GitHub 自动生成的 Source code 归档
 
 本仓库发布 Victor-Tau 维护的 0.13 及之后系列，安装与升级请使用本仓库的 Releases，不要使用上游项目中的旧发行版。
 
-仓库只维护 `main` 分支，后续修复与宿主适配统一合入 `main`；历史版本通过标签和 Releases 保留，不再创建独立发行分支。
+仓库只维护 `main` 分支，后续修复与宿主适配统一合入 `main`；历史版本通过标签和 Releases 保留，不再创建独立发行分支。所有编译均通过 [GitHub Actions 远程构建与发布](#远程构建与发布) 完成。
 
 | 项目 | 范围 |
 | --- | --- |
 | 插件 ID | `personal.reauth-manager` |
-| 当前源码版本 | `0.14.45`，公开版本以 Releases 为准 |
+| 当前源码版本 | `0.14.50`，公开版本以 Releases 为准 |
 | 宿主兼容清单 | `>=3.69.0-rc.4, <=3.70.0` |
 | 制品平台 | Linux x86_64，插件入口要求 glibc 2.28+ |
 | 账号范围 | 全部套餐的 ChatGPT OAuth 账号，包含 Free |
@@ -523,77 +523,38 @@ Free、Plus、Pro、Team、Business 等全部套餐的 OAuth 账号均可列出�
 
 第三方来源与许可见 [NOTICE](legal/NOTICE.md) 和各协议、依赖的原始许可
 
-## 本地开发
+## 远程构建与发布
 
-需要 Rust 1.99.1、Node.js 24+、pnpm 9.12.2 和 Python 3.11+
-发行使用 GitHub Actions 的 Release 工作流编译、校验并发布；本地开发不要在生产应用服务器执行编译、依赖准备及打包
+**所有编译必须在 GitHub Actions 的 GitHub 托管运行器上完成**，包括开发验证、前端、Rust 后端、SDK、打包工具和正式发行。请勿在本机或应用服务器编译、打包，或手动上传本地产物。本地仅编辑源码、检查文档和版本信息、提交及推送 Git 变更。
 
-**资源限制（必须遵守）：整个构建与验证流程只能占用同一个 CPU 核心**，包括前端构建、Rust 编译、链接、SDK／CLI 构建、运行包生成、测试及打包。所有进程及子进程都须绑定该核心，步骤串行执行，不同时启动多个构建或测试任务。Cargo 固定使用 `-j 1`；仅设置 Cargo 任务数不足以限制链接器、前端工具及其他子进程的 CPU 使用。
+### 验证 main
 
-Linux 下先用 `taskset -pc $$` 查看可用核心，再进入绑定单个核心的工作 shell；以下假定 CPU 0 可用。该 shell 内启动的命令及子进程继承绑定，直到执行 `exit`，不要从其他终端并行启动任务。
+在 [Actions → Release](https://github.com/Victor-Tau/rs-reauth-manager/actions/workflows/release.yml) 选择 **Run workflow**，选择 `main`。也可以在仓库目录执行 `gh workflow run release.yml --ref main`。手动运行只生成供检查的 Actions 制品，不创建标签或 Release。
 
-```bash
-taskset -c 0 bash
-export CARGO_BUILD_JOBS=1 RAYON_NUM_THREADS=1 UV_THREADPOOL_SIZE=1
-```
+### 发布新版本
 
-后续开发、验证和发行命令均在上述 shell 内依次执行，SDK 与 `cpr-plugin` 的构建同样遵守此限制
+1. 同步更新 `plugin.json`、`frontend/package.json`、`backend/Cargo.toml` 和 `backend/Cargo.lock` 中的插件版本。更新本页的安装示例和源码版本，在 [发行说明](release/notes.md) 顶部添加以 `# vX.Y.Z` 开头的新章节。工作流只提取第一节作为 Release 正文。
+2. 将变更提交并推送至 `main`。确认发布提交后，按下列命令从远端 `main` 读取版本并推送一个新标签。
 
 ```bash
-pnpm --dir frontend install --frozen-lockfile
-pnpm --dir frontend build
-node verification/bridge-test.mjs
-node verification/batch-test.mjs
-node verification/conventions.mjs
-# 安装 Playwright 后可选：node verification/ui-test.mjs
-cargo +1.99.1 fmt --manifest-path backend/Cargo.toml --check
-cargo +1.99.1 clippy -j 1 --manifest-path backend/Cargo.toml --all-targets --locked -- -D warnings
-cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked -- --test-threads=1
-cargo +1.99.1 build -j 1 --manifest-path backend/Cargo.toml --locked
-node verification/protocol-test.mjs
-python -B -m unittest discover -s verification -p 'test_*.py' -v
+git fetch origin main
+tag=$(git show origin/main:plugin.json | python3 -c 'import json, sys; print("v" + json.load(sys.stdin)["version"])')
+git tag "$tag" origin/main && git push origin "refs/tags/$tag"
 ```
 
-Windows 使用已配置到 PATH 的 `python`，Linux 使用 `python3`，也可以通过 `RS_REAUTH_TEST_PYTHON` 指定离线测试解释器
-测试全部使用模拟宿主和虚构账号，不访问真实上游
+3. 在 Actions 中查看该标签对应的 Release 任务。工作流检查标签所属提交和版本信息，在单个 CPU 核心上串行执行编译、Rust 和 Python 测试、前端批量操作测试、模拟宿主协议测试、打包、制品校验和离线启动检查。Cargo 使用 `-j 1`，发行目标为 Linux x86_64，glibc 2.28+。
+4. 成功后工作流自动将新版标记为 Latest。在 [Releases](https://github.com/Victor-Tau/rs-reauth-manager/releases) 核对标签、发行说明、`.tar.gz` 和 `.tar.gz.sha256`。下载两个附件到同一空目录，执行 `sha256sum -c *.tar.gz.sha256` 验证文件。
+5. 如果遇到临时网络故障，在 Actions 中重跑失败任务。如果需要修改代码，修复后使用新版本和新标签发布，保留已发布的标签及附件。
 
-浏览器测试使用生产前端产物和内存模拟宿主，不访问真实账号。可用 `RS_REAUTH_PLAYWRIGHT_MODULE` 指定 Playwright 模块路径，用 `RS_REAUTH_CHROMIUM` 指定浏览器可执行文件。
+工作流定义见 [release.yml](.github/workflows/release.yml)，编译、测试和打包步骤见 [ci-release.sh](scripts/ci-release.sh)。运行器使用 Rust 1.99.1、Node.js 24、pnpm 9.12.2 和 Python 3.11。SDK 与 `cpr-plugin` 使用相同的固定提交。Python 基础镜像按摘要获取，依赖版本和 SHA-256 见 [requirements-linux.txt](protocol/requirements-linux.txt)。
 
-`pnpm --dir frontend dev` 启动模拟数据预览，开发模式不代表已安装到 RS，也不会向真实账号发起授权
-
-## 构建安装包
+## 安装包运行环境
 
 Linux 协议运行环境包含在发行包内，安装者无需在服务器装 Python 或依赖
 运行包展开到宿主解出的插件目录中的随机私有子目录，权限为 0700，插件进程正常退出时清理；强制终止或宿主崩溃可能留下运行目录
 该数据盘需可写、可执行并至少预留 256 MiB 空间，不依赖系统 `/tmp` 的容量或执行权限，不修改网关的只读根目录、挂载与 CPU/内存配置
 登录前会先解包并检查 Python、TLS、协议依赖、TOTP 和离线桌面授权链接解析契约，失败时不会发起原生授权流程
 管理员可通过已注册管理路由 `POST api/runtime-check`、正文 `{}` 单独执行自检，自检不读取登录资料、不访问上游、不创建账号任务
-
-本地准备 Python 依赖及 [crane v0.20.6](https://github.com/google/go-containerregistry/releases/tag/v0.20.6)，然后执行
-
-```bash
-python -m pip install -r requirements-dev.txt
-python scripts/prepare_runtime.py --crane /path/to/crane
-python scripts/build_runtime.py
-```
-
-准备脚本按固定镜像摘要下载 Linux x86_64 Python 基础镜像，不需要 Docker daemon，不访问应用服务器
-wheel 版本与 SHA-256 固定在 `protocol/requirements-linux.txt`，构建时校验镜像各层，并按 ELF 依赖闭包打包
-缓存默认位于仓库内 `.cache/runtime`，不会提交到 Git
-已有公开输入时可以用 `build_runtime.py --base-tar <file> --dependencies-dir <directory>` 指定其路径
-
-Linux 原生构建示例（在上文绑定单个核心的 shell 内依次执行）
-
-```bash
-taskset -c 0 cargo +1.99.1 zigbuild -j 1 --manifest-path backend/Cargo.toml --release --locked --target x86_64-unknown-linux-gnu.2.28
-taskset -c 0 cpr-plugin package --manifest plugin.json --binary backend/target/x86_64-unknown-linux-gnu/release/reauth-manager --target x86_64-unknown-linux-gnu --resource-map web=frontend/dist --output-dir dist
-taskset -c 0 python scripts/verify_artifact.py
-```
-
-发行构建需先配置 Zig 与 cargo-zigbuild；Linux 本机编译也必须使用上述 glibc 2.28 目标，不使用普通 `cargo build --release`
-`cpr-plugin` 使用与上文 SDK 相同的固定提交构建，生成的制品及校验文件位于 `dist/`
-
-将安装包解压到独立目录后，可运行 `node verification/release-smoke.mjs <解压目录> <安装包SHA-256>`，离线检查 RPC v7 握手、页面注册、内置 Python 自检、私有运行目录复用与退出清理，不访问真实账号
 
 ## 验证范围
 

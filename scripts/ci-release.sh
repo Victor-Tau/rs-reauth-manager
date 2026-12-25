@@ -1,9 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=$(python -c 'import json; print(json.load(open("plugin.json"))["version"])')
-if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
-  test "$GITHUB_REF_NAME" = "v$version"
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+  echo 'Use the Release workflow on a GitHub-hosted runner.' >&2
+  exit 1
+fi
+
+version=$(python - <<'PYTHON'
+import json
+import tomllib
+from pathlib import Path
+
+version = json.loads(Path("plugin.json").read_text())["version"]
+if json.loads(Path("frontend/package.json").read_text())["version"] != version:
+    raise SystemExit("frontend/package.json version differs from plugin.json")
+if tomllib.loads(Path("backend/Cargo.toml").read_text())["package"]["version"] != version:
+    raise SystemExit("backend/Cargo.toml version differs from plugin.json")
+if Path("release/notes.md").read_text().splitlines()[0] != f"# v{version}":
+    raise SystemExit("release/notes.md must start with the current version")
+print(version)
+PYTHON
+)
+if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+  echo "Expected main or tag v$version, got $GITHUB_REF" >&2
+  exit 1
 fi
 sdk_revision=$(python -c 'import tomllib; print(tomllib.load(open("backend/Cargo.toml", "rb"))["dependencies"]["gateway-plugin-sdk"]["rev"])')
 
@@ -19,14 +39,11 @@ tar -xzf .cache/tools/go-containerregistry_Linux_x86_64.tar.gz -C .cache/tools c
 
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build
-# Keep artifact verification and package smoke testing for the expedited release.
-if [[ "${GITHUB_REF:-}" != refs/tags/v0.14.49 ]]; then
-  cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked -- --test-threads=1
-  python -B -m unittest discover -s verification -p 'test_*.py'
-  node verification/batch-test.mjs
-  cargo +1.99.1 build -j 1 --manifest-path backend/Cargo.toml --locked
-  node verification/protocol-test.mjs
-fi
+cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked -- --test-threads=1
+python -B -m unittest discover -s verification -p 'test_*.py'
+node verification/batch-test.mjs
+cargo +1.99.1 build -j 1 --manifest-path backend/Cargo.toml --locked
+node verification/protocol-test.mjs
 python scripts/prepare_runtime.py --crane "$PWD/.cache/tools/crane"
 python scripts/build_runtime.py
 cargo +1.99.1 zigbuild -j 1 --manifest-path backend/Cargo.toml --release --locked --target x86_64-unknown-linux-gnu.2.28
