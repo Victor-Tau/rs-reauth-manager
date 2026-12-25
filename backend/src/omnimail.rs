@@ -1,11 +1,16 @@
 //! OmniMail 连接检查、域名读取与授权管理
+mod catalog;
 mod session;
 use crate::{Manager, email_change::normalize_suffix, host::fault};
 use gateway_plugin_sdk::{PluginFault, call::management::ManagementRequest, client::TypedCall};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{process::Stdio, sync::Arc, time::Duration};
-use tokio::{io::AsyncWriteExt, sync::Mutex, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    sync::Mutex,
+    time::timeout,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -129,23 +134,34 @@ pub async fn check(
         None
     };
     let result = run(&manager, input).await?;
-    if authenticated && result["domains"].is_array() {
-        if let Some(saved) = retained.as_mut()
-            && saved.save(&call.host, &host, &result).await.is_err()
-        {
-            let _ = run(&manager, json!({"host":host,"timeoutSeconds":probe.timeout_seconds,"refreshToken":result["refreshToken"],"revoke":true})).await;
-            return Err(fault("授权保存失败，请在 OmniMail 设备管理中确认撤销会话"));
+    let public = catalog::project(&result, authenticated);
+    if let Some(saved) = retained.as_mut()
+        && (public.is_err() || saved.save(&call.host, &host, &result).await.is_err())
+    {
+        let revoke = json!({
+            "host":host, "timeoutSeconds":probe.timeout_seconds,
+            "refreshToken":result["refreshToken"], "revoke":true
+        });
+        if !run(&manager, revoke).await.is_ok_and(|r| r["ok"] == true) {
+            return Err(fault("授权未保存，请在 OmniMail 设备管理中确认撤销会话"));
         }
-        return Ok(json!({"domains":result["domains"]}));
+        return Err(public
+            .err()
+            .unwrap_or_else(|| fault("授权保存失败，本次会话已撤销")));
     }
-    if !authenticated && result["mailRefreshInterval"].is_u64() {
-        return Ok(json!({"mailRefreshInterval":result["mailRefreshInterval"]}));
-    }
-    Err(fault("OmniMail 响应格式错误"))
+    public
 }
 
 async fn run(manager: &Arc<Mutex<Manager>>, input: Value) -> Result<Value, PluginFault> {
     let password_login = input.get("login").is_some();
+    // The private pipe can contain repeated names before catalog normalization.
+    let output_limit = if password_login
+        || (input.get("accessToken").is_some() && input.get("mailbox").is_none())
+    {
+        256 * 1024 + 4096
+    } else {
+        70000
+    };
     let invalid = || fault("OmniMail 请求格式无效");
     let mut command = manager.lock().await.runtime.omnimail_command()?;
     let failed = || fault("OmniMail 检测进程异常");
@@ -178,14 +194,20 @@ async fn run(manager: &Arc<Mutex<Manager>>, input: Value) -> Result<Value, Plugi
             .await
             .map_err(|_| failed())?;
         drop(stdin);
-        child.wait_with_output().await.map_err(|_| failed())
+        let mut bytes = Vec::new();
+        child.stdout.take().ok_or_else(failed)?
+            .take(output_limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| failed())?;
+        if bytes.len() > output_limit || !child.wait().await.map_err(|_| failed())?.success() {
+            return Err(failed());
+        }
+        Ok::<_, PluginFault>(bytes)
     })
     .await
     .map_err(|_| timed_out())??;
-    if !output.status.success() || output.stdout.len() > 70000 {
-        return Err(failed());
-    }
-    let result: Value = serde_json::from_slice(&output.stdout).map_err(|_| failed())?;
+    let result: Value = serde_json::from_slice(&output).map_err(|_| failed())?;
     match result["error"].as_str() {
         Some("http") if result["status"] == 401 && input.get("mailbox").is_some() => Ok(result),
         Some("http") => Err(fault(match result["status"].as_u64() {

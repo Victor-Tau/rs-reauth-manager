@@ -37,11 +37,11 @@ class OmniMailTests(unittest.TestCase):
             self.assertNotIn(self.token, str(result))
             return result
 
-    def test_config_and_domains_expose_only_validated_fields(self):
+    def test_config_and_domains_only_send_typed_fields_for_rust_validation(self):
         self.assertEqual(self.request({"mailRefreshInterval": 0, "other": self.token}), {"mailRefreshInterval": 0})
         rows = [{"name": "Mail.Example", "isActive": True, "private": self.token},
                 {"name": "off.example", "isActive": False}]
-        self.assertEqual(self.request({"domains": rows}, auth=True), {"domains": ["mail.example"]})
+        self.assertEqual(self.request({"domains": rows}, auth=True), {"domains": ["Mail.Example"]})
         self.assertEqual(self.request({"domains": []}, auth=True), {"domains": []})
 
     def test_rejects_malformed_large_or_redirected_replies(self):

@@ -12,8 +12,15 @@ data = json.loads(sys.stdin.readline())
 if "host" in data and "timeoutSeconds" in data:
     assert data["host"] == "mail.example"
     if data.get("revoke"):
-        assert data["refreshToken"] == "om_rt_rotated"
+        assert data["refreshToken"] in {"om_rt_rotated", "om_rt_bad_catalog"}
         print(json.dumps({"ok": True}))
+        sys.exit(0)
+    if data["timeoutSeconds"] == 7 and data.get("remember"):
+        print(json.dumps({"domains": [f"d{i}.example" for i in range(257)],
+                          "accessToken": "om_at_fixture", "refreshToken": "om_rt_bad_catalog"}))
+        sys.exit(0)
+    if data["timeoutSeconds"] == 8:
+        print(json.dumps({"mailRefreshInterval": 31}))
         sys.exit(0)
     assert data["timeoutSeconds"] == 6
     if "refreshToken" in data:
@@ -30,7 +37,7 @@ if "host" in data and "timeoutSeconds" in data:
         print(json.dumps({"domains": ["example.com"], "accessToken": "om_at_fixture", "refreshToken": "om_rt_fixture"}))
     elif "accessToken" in data:
         assert data["accessToken"] == "om_at_fixture"
-        print(json.dumps({"domains": ["example.com"]}))
+        print(json.dumps({"domains": ["Example.COM", "example.com"], "other": "private"}))
     else:
         print(json.dumps({"mailRefreshInterval": 30}))
     sys.exit(0)

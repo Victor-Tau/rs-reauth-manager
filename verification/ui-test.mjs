@@ -104,7 +104,7 @@ try {
         else if (input.path === 'api/import-phone') {
           const job = jobs.find(j => j.requestId === data.requestId)
           if (data.action === 'send' && !data.attempt) {
-            job.smsError = 'HTTP 400 · phone_number_invalid · This phone number is invalid.'
+            job.smsError = '发送短信验证码：手机号格式无效（最后响应 HTTP 400）'
             job.phoneAttempt = 1
           } else if (data.action === 'send') {
             delete job.smsError
@@ -574,10 +574,10 @@ async function verifyImport(page, scope, child, width, errors) {
   assert.equal(await send.isDisabled(), true)
   await phone.fill('+1 202 555 0123')
   await send.click()
-  const rejected = scope.getByRole('alert').filter({ hasText: 'This phone number is invalid.' })
+  const rejected = scope.getByRole('alert').filter({ hasText: '手机号格式无效' })
   await rejected.waitFor()
-  assert.match(await live.locator('.danger').innerText(), /phone_number_invalid/)
-  assert.match(await rejected.innerText(), /HTTP 400.*phone_number_invalid/)
+  assert.match(await live.locator('.danger').innerText(), /手机号格式无效/)
+  assert.match(await rejected.innerText(), /手机号格式无效.*HTTP 400/)
   assert.equal(await sms.count(), 0)
   assert.equal(await phone.inputValue(), '+')
   const retry = scope.getByRole('button', { name: '换号重试', exact: true })

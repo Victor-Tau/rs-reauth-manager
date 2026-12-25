@@ -10,7 +10,6 @@ import time
 from urllib.parse import urlencode
 
 MAX_BYTES = 256 * 1024
-MAX_DOMAINS = 256
 
 
 def valid_name(value):
@@ -42,26 +41,25 @@ class PublicHTTPS(http.client.HTTPSConnection):
             self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
-def project(data, authenticated):
+def catalog_fields(data, authenticated):
+    """Reduce the private pipe to typed fields. Rust owns catalog policy."""
     if not isinstance(data, dict):
         raise ValueError()
     if not authenticated:
         interval = data.get("mailRefreshInterval")
-        if type(interval) is not int or interval not in (0, 5, 10, 30, 60, 120):
+        if type(interval) is not int or not 0 <= interval <= 2**32 - 1:
             raise ValueError()
         return {"mailRefreshInterval": interval}
     rows = data.get("domains")
     if not isinstance(rows, list):
         raise ValueError()
-    domains = set()
+    domains = []
     for row in rows:
         if not isinstance(row, dict) or not valid_name(row.get("name")) or type(row.get("isActive")) is not bool:
             raise ValueError()
         if row["isActive"]:
-            domains.add(row["name"].lower())
-    if len(domains) > MAX_DOMAINS:
-        return {"error": "limit"}
-    return {"domains": sorted(domains)}
+            domains.append(row["name"])
+    return {"domains": domains}
 
 
 class RequestError(Exception):
@@ -109,7 +107,7 @@ def password_domains(params):
     try:
         if not valid_access or issued.get("tokenType", "Bearer") != "Bearer":
             raise RequestError("format")
-        result = project(request(params, "/api/domains", token=access), True)
+        result = catalog_fields(request(params, "/api/domains", token=access), True)
         if params.get("remember") and "domains" in result:
             if not valid_refresh:
                 raise RequestError("format")
@@ -181,8 +179,8 @@ def check(params):
             return {"error": "invalid"}
         if "mailbox" in params:
             return inbox_code(params, token)
-        return project(request(params, "/api/domains", token=token), True)
-    return project(request(params, "/api/config"), False)
+        return catalog_fields(request(params, "/api/domains", token=token), True)
+    return catalog_fields(request(params, "/api/config"), False)
 
 
 def run(params):

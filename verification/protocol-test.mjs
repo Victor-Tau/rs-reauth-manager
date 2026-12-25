@@ -1027,6 +1027,13 @@ try {
   assert.deepEqual((await request('omnimail-check', probe)).value, { mailRefreshInterval: 30 })
   assert.deepEqual((await request('omnimail-check', { ...probe, accessToken: 'om_at_fixture' })).value, { domains: ['example.com'] })
   const mailLogin = { email: 'admin@mail.example', password: ' mail password ', deviceName: 'Example', mfaCode: '123456' }
+  assert.equal((await request('omnimail-check', { ...probe, timeoutSeconds: 8 })).status, 400)
+  const oversized = await request('omnimail-check', { ...probe, login: mailLogin, remember: true, timeoutSeconds: 7 })
+  assert.equal(oversized.status, 400)
+  assert.match(oversized.value.error.message, /256/)
+  assert.doesNotMatch(JSON.stringify(oversized), /om_at_|om_rt_|d256\.example/)
+  assert.equal(records.has('omnimail-session'), false)
+  check('Rust rejects unsupported intervals and oversized catalogs before saving a session')
   assert.deepEqual((await request('omnimail-check', { ...probe, login: mailLogin })).value, { domains: ['example.com'] })
   assert.equal((await request('omnimail-check', { ...probe, login: mailLogin, accessToken: 'om_at_fixture' })).status, 400)
   assert.equal((await request('omnimail-check', { ...probe, login: { ...mailLogin, password: '' } })).status, 400)
