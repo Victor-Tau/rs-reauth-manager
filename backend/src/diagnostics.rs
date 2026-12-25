@@ -128,6 +128,9 @@ pub fn message(output: &Value, fallback: &str) -> String {
         _ => "登录协议",
     };
     let reason = match diagnostic["reason"].as_str().unwrap_or_default() {
+        "account_deactivated" => "上游报告账号已停用",
+        "account_deleted" => "上游报告账号已删除",
+        "account_banned" => "上游报告账号已封禁",
         "password_rejected" => "上游拒绝邮箱或密码",
         "mfa_secret_missing" => "未提供 2FA 密钥",
         "mfa_factor_missing" => "未找到可用的 TOTP 验证器，不能据此判断密钥错误",
@@ -147,6 +150,23 @@ pub fn message(output: &Value, fallback: &str) -> String {
         "phone_send_failed" => "未能确认短信已发送，请核对手机号和区号，未自动重发",
         "phone_verify_failed" => "手机验证未完成，请核对验证码是否正确或已过期",
         "phone_forbidden" => "上游拒绝了手机验证请求，可能需要在官方登录页面完成安全验证",
+        "phone_number_invalid" => "手机号格式无效",
+        "phone_number_in_use" => "手机号已被使用",
+        "phone_max_usage_exceeded" => "手机号绑定次数已达上限",
+        "phone_recently_used" => "手机号近期已被使用",
+        "phone_carrier_unknown" => "无法识别手机号运营商",
+        "phone_voip_disallowed" => "上游不接受网络电话号码",
+        "phone_landline_disallowed" => "上游不接受固定电话号码",
+        "phone_unsupported" => "上游不支持该号码",
+        "phone_suspended" => "手机号已被暂停使用",
+        "phone_account_conflict" => "手机号与账号存在冲突",
+        "phone_method_unavailable" => "当前无法使用手机验证",
+        "phone_fraud_guard" => "上游安全策略拒绝了短信请求",
+        "phone_geo_blocked" => "当前地区不支持短信验证",
+        "phone_attempts_exhausted" => "手机验证次数已达上限",
+        "phone_code_invalid" => "上游明确拒绝了短信验证码",
+        "phone_code_expired" => "短信验证码已过期",
+        "session_expired" => "验证会话已过期或状态无效",
         "session_login_required" => {
             "继续授权时上游再次要求登录或 2FA，已停止，不重复提交密码或动态码"
         }
@@ -184,6 +204,25 @@ pub fn message(output: &Value, fallback: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn account_and_phone_errors_never_echo_untrusted_text() {
+        for (reason, expected) in [
+            ("account_deactivated", "已停用"),
+            ("account_banned", "已封禁"),
+            ("account_deleted", "已删除"),
+            ("phone_number_invalid", "手机号格式无效"),
+            ("phone_code_expired", "短信验证码已过期"),
+            ("session_expired", "会话已过期"),
+        ] {
+            let output = json!({"smsError":"private", "diagnostic":{
+                "reason":reason,"httpStatus":403,"message":"private"
+            }});
+            let rendered = message(&output, "fallback");
+            assert!(rendered.contains(expected) && rendered.contains("HTTP 403"));
+            assert!(!rendered.contains("private"));
+        }
+    }
 
     #[test]
     fn renders_only_known_diagnostic_fields() {

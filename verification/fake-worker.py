@@ -104,6 +104,7 @@ if data['email'].startswith('sms-import'):
     if data['email'].startswith('sms-import-success'):
         for number in ['+12025550145', '+12025550146']:
             print(json.dumps({'event': 'step', 'step': 'import_phone',
+                              'diagnostic': {'stage': 'phone_send', 'reason': 'phone_number_invalid', 'httpStatus': 400},
                               'smsError': 'HTTP 400 · phone_number_invalid · Please use another number.'}), flush=True)
             assert json.loads(sys.stdin.readline()) == {'phone': number}
             managed_roundtrip()

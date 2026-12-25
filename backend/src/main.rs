@@ -183,7 +183,6 @@ impl Default for Queue {
 struct Manager {
     runtime: worker::Runtime,
     worker: Option<worker::Worker>,
-    last_sms_failure: Option<(String, String)>,
     recovered: bool,
     imports: std::collections::BTreeMap<String, importing::Import>,
     email_change: Option<email_change::Pending>,
@@ -374,7 +373,17 @@ fn notes_valid(a: &Value) -> bool {
     login_from_notes(a).is_ok()
 }
 fn settings(a: &Value) -> Value {
-    json!({"id":a["id"],"email":a["email"],"name":a["name"],"enabled":a["enabled"],"notes":a["notes"],"groups":a["groups"],"proxy":a["outboundProxyEndpoint"],"proxyBinding":a["_proxyBinding"],"weight":a["weight"],"concurrencyLimit":a["concurrencyLimit"],"modelAccess":a["modelAccess"],"quotaLimits":a["quotaLimits"],"accountId":a["accountId"],"userId":a["userId"],"planType":a["planType"]})
+    // Snapshot configuration only. CPR's quota.windows contains live observations.
+    json!({
+        "id":a["id"], "email":a["email"], "name":a["name"], "enabled":a["enabled"],
+        "notes":a["notes"], "groups":a["groups"], "proxy":a["outboundProxyEndpoint"],
+        "proxyBinding":a["_proxyBinding"], "weight":a["weight"],
+        "concurrencyLimit":a["concurrencyLimit"], "modelAccess":a["modelAccess"],
+        "quotaLimits":a["quotaLimits"], "quotaSettings":a["quotaSettings"],
+        "autoUseQuotaCredits":a["autoUseQuotaCredits"], "scheduleDuty":a["scheduleDuty"],
+        "platformIcon":a["platformIcon"], "accountId":a["accountId"],
+        "userId":a["userId"], "planType":a["planType"]
+    })
 }
 fn require_idle(a: &Value) -> Result<(), PluginFault> {
     match a["capacity"]["usedSlots"].as_u64() {
@@ -460,6 +469,8 @@ async fn rows(host: &HostClient) -> Result<Value, PluginFault> {
 }
 fn protocol_error(code: &str) -> &'static str {
     match code {
+        "account" => "上游报告账号状态异常",
+        "phone" => "手机验证未完成",
         "credentials" => "备注格式、邮箱或 2FA 密钥无效",
         "password" => "邮箱或密码错误，请检查原账号备注",
         "mfa" => "2FA 流程未完成，协议未提供具体原因，不能仅凭此提示判断密钥错误",
@@ -503,14 +514,6 @@ impl Manager {
                         job["phoneAttempt"] = json!(output.phone_attempt);
                     }
                 }
-            } else if job["status"] == "failed"
-                && let Some((id, error)) = &self.last_sms_failure
-                && job["requestId"] == *id
-            {
-                job["message"] = json!(format!(
-                    "{} · OpenAI · {error}",
-                    job["message"].as_str().unwrap_or_default()
-                ));
             }
         }
         Ok(())
@@ -617,12 +620,6 @@ impl Manager {
                 if job.kind == "logout" {
                     logout::finish(host, job, &current, &output).await;
                 } else if job.kind == "import" {
-                    if output["event"] == "error"
-                        && output["diagnostic"]["stage"] == "phone_send"
-                        && let Some(error) = worker::sms_feedback(&output)
-                    {
-                        self.last_sms_failure = Some((job.request_id.clone(), error));
-                    }
                     importing::finish(host, job, &current, &output).await;
                 } else if job.kind == "workspace" && output["event"] != "error" {
                     if output["event"] == "workspace_choices" {
@@ -1316,7 +1313,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manager = Arc::new(Mutex::new(Manager {
         runtime: worker::Runtime::new(),
         worker: None,
-        last_sms_failure: None,
         recovered: false,
         imports: Default::default(),
         email_change: None,
@@ -1375,6 +1371,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpr_account_config_is_distinct_from_live_quota() {
+        let source = json!({
+            "quotaSettings":{"weekly":90}, "autoUseQuotaCredits":false,
+            "quota":{"windows":[{"groupDeniedUntil":null}]}
+        });
+        let mut observed = source.clone();
+        observed["quota"]["windows"][0]["groupDeniedUntil"] = json!("2026-12-25T10:00:00Z");
+        assert_eq!(settings(&source), settings(&observed));
+        for (field, value) in [
+            ("quotaSettings", json!({"weekly":80})),
+            ("autoUseQuotaCredits", json!(true)),
+            ("platformIcon", json!("example")),
+            ("scheduleDuty", json!({})),
+        ] {
+            let mut changed = source.clone();
+            changed[field] = value;
+            assert_ne!(settings(&source), settings(&changed), "{field}");
+        }
+    }
 
     #[test]
     fn idle_check_distinguishes_active_requests_from_unknown_capacity() {

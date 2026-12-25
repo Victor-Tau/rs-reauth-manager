@@ -1,3 +1,13 @@
+# v0.14.51
+
+适用于 CPR 3.70.0-rc.2 至 3.70.0，Linux x86_64，glibc 2.28+。CPR 3.69 用户请继续使用 [v0.14.50](https://github.com/Victor-Tau/rs-reauth-manager/releases/tag/v0.14.50)。
+
+- SDK 和打包器同步至 CPR v3.70.0-rc.2。写回前检查配额策略、自动使用额度、调度安排和图标设置，实时配额窗口变化不影响这项检查。
+- 参考 [旧仓库 PR #5](https://github.com/Victor-Tau/rs-reauth-manager-legacy/pull/5) 中谭元的诊断改进，分别显示上游明确报告的账号停用、删除、封禁和手机验证错误。短信提示仅使用固定文本与 HTTP 状态，不再展示上游错误正文。
+- 安装包校验迁移至 Rust，使用 CPR SDK 检查两个目标版本号、平台、文件摘要和清单。正式版发布后仍需实机验收。
+
+本版保留现有串行队列和 Python 协议运行包。未更改 MFA 前置条件，未在真实账号上测试。
+
 # v0.14.50
 
 这是 [Victor-Tau 独立仓库](https://github.com/Victor-Tau/rs-reauth-manager) 的首个版本。GitHub 来源安装地址保持不变。v0.14.49 及更早版本的安装包见 [旧仓库 Releases](https://github.com/Victor-Tau/rs-reauth-manager-legacy/releases)。

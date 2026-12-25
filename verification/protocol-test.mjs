@@ -371,6 +371,15 @@ try {
   await submit(['changed']); await tick(); accounts.find(a => a.id === 'changed').enabled = false; const count = completes.length; assert.equal((await finish('changed')).status, 'review'); assert.equal(completes.length, count); check('Configuration changes during login block credential writeback')
   const quotaChanged = proxyAccount('quota_limits_changed'); await submit([quotaChanged.id]); await tick(); quotaChanged.quotaLimits.weekly = 75
   const beforeQuotaChange = completes.length; assert.equal((await finish(quotaChanged.id)).status, 'review'); assert.equal(completes.length, beforeQuotaChange); check('Concurrent quota limit changes block OAuth writeback without overwriting the new policy')
+  const policy = proxyAccount('quota_policy_changed')
+  policy.quotaSettings = { weekly: { limitPercent: 90 } }
+  policy.autoUseQuotaCredits = false
+  await submit([policy.id]); await tick()
+  policy.quotaSettings.weekly.limitPercent = 80
+  const beforePolicyChange = completes.length
+  assert.equal((await finish(policy.id)).status, 'review')
+  assert.equal(completes.length, beforePolicyChange)
+  check('CPR 3.70 quotaSettings changes prevent stale writes')
   await submit(['credential_changed']); await tick(); revisions.set('credential_changed', 2); const previous = completes.length; assert.equal((await finish('credential_changed')).status, 'review'); assert.equal(completes.length, previous); check('Concurrent credential rotation blocks stale OAuth writeback')
   await submit(['slow', 'good']); await tick(); const startsBefore = starts.length; const c = completes.length; await request('cancel', { requestId: null }); await tick(); assert.equal(job('slow').status, 'cancelled'); assert.equal(job('good').status, 'cancelled'); assert.equal(starts.length, startsBefore); assert.equal(completes.length, c); check('Cancel kills current helper and stops all later accounts without writeback')
   failComplete = true; await submit(['uncertain']); assert.equal((await finish('uncertain')).status, 'review'); const committed = completes.length; await tick(); await tick(); assert.equal(completes.length, committed); failComplete = false; check('Uncertain native commit is never automatically replayed')
@@ -727,7 +736,8 @@ try {
     }
     assert.equal(current.step, 'import_phone')
     assert.equal(current.phoneAttempt, attempt)
-    assert.match(current.smsError, /HTTP 400.*phone_number_invalid.*Please use another number/)
+    assert.match(current.smsError, /手机号格式无效.*HTTP 400/)
+    assert.doesNotMatch(current.smsError, /Please use another number/)
     assert.equal((await request('import-phone', { requestId: secondId, action: 'send', value, attempt: attempt - 1 })).status, 400)
     assert.equal((await verifyPhone(secondId)).status, 400)
     assert.equal((await request('import-phone', { requestId: secondId, action: 'send', value, attempt })).status, 200)
@@ -748,7 +758,9 @@ try {
   await waitForPhone(limitedId, 'import_phone')
   assert.equal((await sendPhone(limitedId)).status, 200)
   assert.equal((await finishImport(limitedSms.requestId)).status, 'failed')
-  assert.match((await request('jobs')).value.jobs.find(j => j.requestId === limitedId).message, /HTTP 429.*Too many SMS requests/)
+  const limitedMessage = (await request('jobs')).value.jobs.find(j => j.requestId === limitedId).message
+  assert.match(limitedMessage, /限制登录频率.*HTTP 429/)
+  assert.doesNotMatch(limitedMessage, /Too many SMS requests/)
   assert.equal((await sendPhone(limitedId)).status, 400)
   check('Repeated SMS rejections are transient and stale retries are refused, rate limiting ends the session')
   const badBatch = batch('batch-valid', 'batch-invalid'); badBatch.accounts[1].totpSecret = 'not-base32!'

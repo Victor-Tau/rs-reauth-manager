@@ -57,7 +57,8 @@ CARGO_TARGET_DIR="$PWD/.cache/cpr-target" cargo +1.99.1 build -j 1 \
 .cache/cpr-target/release/cpr-plugin package --manifest plugin.json \
   --binary backend/target/x86_64-unknown-linux-gnu/release/reauth-manager \
   --target x86_64-unknown-linux-gnu --resource-map web=frontend/dist --output-dir dist
-python scripts/verify_artifact.py
+python scripts/page_resources.py
+SDK_REVISION="$sdk_revision" cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked --test package -- --ignored --test-threads=1 --nocapture
 
 package="dist/personal.reauth-manager-$version-x86_64-unknown-linux-gnu.tar.gz"
 mkdir -p .cache/smoke

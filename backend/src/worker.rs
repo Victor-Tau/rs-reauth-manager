@@ -42,20 +42,6 @@ pub enum LoginInput {
     SmsCode(String),
 }
 
-pub fn sms_feedback(value: &Value) -> Option<String> {
-    let text = value["smsError"].as_str()?;
-    (text.starts_with("HTTP ")
-        && text.chars().count() <= 400
-        && !text.chars().any(char::is_control)
-        && !text.contains(['<', '>', '{', '}', '@'])
-        && !text.contains("://")
-        && !text
-            .as_bytes()
-            .windows(6)
-            .any(|w| w.iter().all(u8::is_ascii_digit)))
-    .then(|| text.to_owned())
-}
-
 impl Worker {
     // HostClient 只在当前宿主调用内有效，不能交给跨调用的 stdout 读取协程
     pub async fn forward_requests(
@@ -461,7 +447,7 @@ impl Runtime {
                         if value["step"] == "import_phone" && data.step == "import_sms_sending" {
                             data.phone_attempt += 1;
                             data.sms_error =
-                                Some(sms_feedback(&value).unwrap_or_else(|| "短信发送失败".into()));
+                                Some(crate::diagnostics::message(&value, "短信发送失败"));
                         }
                         data.step = match value["step"].as_str() {
                             Some("session") => "session",
