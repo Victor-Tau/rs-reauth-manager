@@ -27,6 +27,10 @@ if [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != "refs/tags/v$version"
 fi
 sdk_revision=$(python -c 'import tomllib; print(tomllib.load(open("backend/Cargo.toml", "rb"))["dependencies"]["gateway-plugin-sdk"]["rev"])')
 
+node --check verification/protocol-test.mjs
+node --check verification/batch-test.mjs
+node --check verification/release-smoke.mjs
+
 rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-linux-gnu
 python -m pip install -r requirements-dev.txt ziglang==0.15.2
 if ! command -v cargo-zigbuild >/dev/null; then

@@ -371,13 +371,13 @@ try {
   await submit(['changed']); await tick(); accounts.find(a => a.id === 'changed').enabled = false; const count = completes.length; assert.equal((await finish('changed')).status, 'review'); assert.equal(completes.length, count); check('Configuration changes during login block credential writeback')
   const quotaChanged = proxyAccount('quota_limits_changed'); await submit([quotaChanged.id]); await tick(); quotaChanged.quotaLimits.weekly = 75
   const beforeQuotaChange = completes.length; assert.equal((await finish(quotaChanged.id)).status, 'review'); assert.equal(completes.length, beforeQuotaChange); check('Concurrent quota limit changes block OAuth writeback without overwriting the new policy')
-  const policy = proxyAccount('quota_policy_changed')
-  policy.quotaSettings = { weekly: { limitPercent: 90 } }
-  policy.autoUseQuotaCredits = false
-  await submit([policy.id]); await tick()
-  policy.quotaSettings.weekly.limitPercent = 80
+  const quotaPolicyAccount = proxyAccount('quota_policy_changed')
+  quotaPolicyAccount.quotaSettings = { weekly: { limitPercent: 90 } }
+  quotaPolicyAccount.autoUseQuotaCredits = false
+  await submit([quotaPolicyAccount.id]); await tick()
+  quotaPolicyAccount.quotaSettings.weekly.limitPercent = 80
   const beforePolicyChange = completes.length
-  assert.equal((await finish(policy.id)).status, 'review')
+  assert.equal((await finish(quotaPolicyAccount.id)).status, 'review')
   assert.equal(completes.length, beforePolicyChange)
   check('CPR 3.70 quotaSettings changes prevent stale writes')
   await submit(['credential_changed']); await tick(); revisions.set('credential_changed', 2); const previous = completes.length; assert.equal((await finish('credential_changed')).status, 'review'); assert.equal(completes.length, previous); check('Concurrent credential rotation blocks stale OAuth writeback')
