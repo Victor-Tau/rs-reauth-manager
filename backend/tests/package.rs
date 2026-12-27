@@ -16,7 +16,7 @@ fn host_versions() {
     for (version, accepted) in [
         ("3.69.0", false),
         ("3.70.0-rc.1", false),
-        ("3.70.0-rc.2", true),
+        ("3.70.0-rc.2", false),
         ("3.70.0", true),
         ("3.70.1", false),
     ] {
@@ -85,11 +85,9 @@ fn release_archive() {
     let mut files = read_files(&archive, "");
     let raw = files.remove("plugin.json").unwrap();
     let mut manifest = Manifest::from_json_slice(&raw).unwrap();
-    for version in ["3.70.0-rc.2", "3.70.0"] {
-        manifest.package_for(&version.parse().unwrap(), "linux", "x86_64").unwrap();
-    }
+    manifest.package_for(&"3.70.0".parse().unwrap(), "linux", "x86_64").unwrap();
     let package = manifest.package.take().unwrap();
-    assert_eq!(package.protocol_version, 7);
+    assert_eq!(package.protocol_version, 9);
     assert_eq!(manifest, source);
     let normalized = serde_json::to_value(&manifest).unwrap();
     assert_eq!(normalized["contributes"]["management"]["version"], 2);
@@ -118,7 +116,7 @@ fn release_archive() {
     let result = json!({
         "pluginId":id, "version":manifest.version, "bytes":archive.len(), "sha256":sha,
         "fileDigestsVerified":files.len(), "sdkRevision":std::env::var("SDK_REVISION").unwrap(),
-        "hostVersionsChecked":["3.70.0-rc.2","3.70.0"],
+        "hostVersionsChecked":["3.70.0"],
         "protocolSourceRevision":"db8251817fd1baefc83c14c851135fb6078bc001"
     });
     let report = serde_json::to_string_pretty(&result).unwrap();

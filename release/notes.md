@@ -1,3 +1,12 @@
+# v0.14.52
+
+适用于 [CPR 3.70.0 正式版](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0)，Linux x86_64，glibc 2.28+。
+
+- 插件 SDK 和打包器同步至正式版，使用 RPC v9 处理握手、调用上下文、错误帧和受管 HTTP 头值。管理能力 v2、维护能力 v1 保持不变。
+- CPR 3.70.0 正式版不再接受 RPC v7，请升级插件。仍在使用 CPR 3.70.0-rc.2 的用户请保留 [v0.14.51](https://github.com/Victor-Tau/rs-reauth-manager/releases/tag/v0.14.51)。
+
+本次发布跳过自动化测试，未验证实际安装和真实账号流程。
+
 # v0.14.51
 
 适用于 CPR 3.70.0-rc.2 至 3.70.0，Linux x86_64，glibc 2.28+。CPR 3.69 用户请继续使用 [v0.14.50](https://github.com/Victor-Tau/rs-reauth-manager/releases/tag/v0.14.50)。
