@@ -297,6 +297,7 @@ fn registration() -> ManagementRegistration {
             ("POST", "api/import"),
             ("POST", "api/import-batch"),
             ("POST", "api/import-phone"),
+            ("POST", "api/import-email-code"),
             ("GET", "api/email-changes"),
             ("GET", "api/email-settings"),
             ("POST", "api/email-settings"),
@@ -1046,6 +1047,15 @@ async fn handle(
             manager
                 .login_worker(&queue, &request.request_id, "import")?
                 .submit_login_input(input)
+                .await?;
+            return Ok(json!({"ok":true}));
+        }
+        "api/import-email-code" => {
+            let request: ReauthEmailCode =
+                serde_json::from_slice(&call.payload).map_err(|_| fault("验证码请求格式无效"))?;
+            manager
+                .login_worker(&queue, &request.request_id, "import")?
+                .submit_login_input(worker::LoginInput::ImportEmailCode(request.code))
                 .await?;
             return Ok(json!({"ok":true}));
         }

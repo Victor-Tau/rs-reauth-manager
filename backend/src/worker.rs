@@ -38,6 +38,7 @@ pub struct Worker {
 }
 pub enum LoginInput {
     EmailCode(String),
+    ImportEmailCode(String),
     Phone(String, u32),
     SmsCode(String),
 }
@@ -146,6 +147,17 @@ impl Worker {
                     "reauth_email_code",
                     "reauth_email_verifying",
                     "已提交邮箱验证码，继续本次授权",
+                    json!({"code":code}),
+                )
+            }
+            LoginInput::ImportEmailCode(code) => {
+                if !valid_code(&code) {
+                    return Err(fault("请输入六位邮箱验证码"));
+                }
+                (
+                    "import_email_code",
+                    "import_email_verifying",
+                    "已提交邮箱验证码，继续本次导入",
                     json!({"code":code}),
                 )
             }
@@ -456,6 +468,7 @@ impl Runtime {
                             Some("reauth_email_code") => "reauth_email_code",
                             Some("import_phone") => "import_phone",
                             Some("import_sms_code") => "import_sms_code",
+                            Some("import_email_code") => "import_email_code",
                             Some("logout") => "logout",
                             Some("email_code") => "email_code",
                             Some("email_begin") => "email_begin",
@@ -474,6 +487,7 @@ impl Runtime {
                                 }
                                 "import_phone" => "等待填写手机号并发送短信验证码",
                                 "import_sms_code" => "短信已发送，等待填写六位验证码",
+                                "import_email_code" => "上游要求邮箱验证，等待填写六位验证码",
                                 "logout" => "使用现有授权发送退出请求",
                                 "email_begin" => "开始发送新邮箱换绑验证码",
                                 "email_code" => "等待手动输入新邮箱换绑验证码",

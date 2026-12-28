@@ -1,3 +1,11 @@
+# v0.14.53
+
+适用于 [CPR 3.70.1-rc.1](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.1-rc.1)，Linux x86_64，glibc 2.28+。
+
+- 账号导入遇到邮箱验证码时，可在插件内输入验证码并继续当前 OAuth 会话。
+- 更新 SDK 与打包器至 CPR 3.70.1-rc.1 对应提交，使用 RPC v9。
+- 本版通过 GitHub Actions 编译、测试及制品校验后发布。
+
 # v0.14.52
 
 适用于 [CPR 3.70.0 正式版](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0)，Linux x86_64，glibc 2.28+。

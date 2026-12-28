@@ -167,11 +167,13 @@ def run(data):
                 self.last_oauth_error = 'email_otp_verification_failed'
                 return ''
             page = urlsplit(continue_url)
-            if (not self.mfa_verified or not mail_client or page.scheme != 'https'
+            import_email_code = importing and manual_phone
+            if (not self.mfa_verified or (not mail_client and not import_email_code) or page.scheme != 'https'
                     or page.netloc != 'auth.openai.com' or page.path.rstrip('/') != '/email-verification'):
                 self.last_oauth_error = 'email_otp_provider_required'
                 return ''
-            code = mail_client(emit, 'reauth_email_code')
+            code = (read_code(emit, 'import_email_code') if import_email_code
+                    else mail_client(emit, 'reauth_email_code'))
             self.email_code_submitted = True
             response = self._oauth_request(
                 'POST', self.oauth_issuer + '/api/accounts/email-otp/validate',

@@ -37,7 +37,7 @@ async function submit() {
     <Notice v-if="job" :tone="job.status === 'success' ? 'success' : isActive(job) ? 'info' : 'warning'" role="status">
       {{ progress(job) }} · {{ job.message }}
     </Notice>
-    <ImportPhone v-if="job && isActive(job) && ['import_phone', 'import_sms_sending', 'import_sms_code'].includes(job.step)"
+    <ImportPhone v-if="job && isActive(job) && ['import_phone', 'import_sms_sending', 'import_sms_code', 'import_email_code'].includes(job.step)"
       :key="job.requestId + job.step + job.phoneAttempt" :job="job" @submitted="emit('submitted')" />
     <template v-if="repairJob">
       <Notice tone="warning">CPR 返回了原账号记录。可用已保存的换绑资料补写登录备注，保留当前设置。请核对分组、权重、并发、图标和调度开关。</Notice>

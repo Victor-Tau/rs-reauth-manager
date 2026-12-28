@@ -1,16 +1,1 @@
-{
-  "manifestVersion": 2,
-  "publisher": "personal",
-  "name": "reauth-manager",
-  "displayName": "账号重新授权",
-  "version": "0.14.52",
-  "description": "按分组管理重新授权与退出所有登录，支持自动授权、账号导入及邮箱换绑",
-  "license": "MIT",
-  "engines": { "codex-proxy-rs": "=3.70.0" },
-  "main": "bin/reauth-manager",
-  "runtime": "trustedProcess",
-  "contributes": { "management": { "version": 2 }, "maintenance": {} },
-  "configurationSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-  "resources": { "web/index.html": "text/html", "web/app.js": "text/javascript", "web/app.css": "text/css", "runtime/runtime.tar.gz": "application/gzip", "legal/NOTICE.md": "text/plain", "legal/Apache-2.0.txt": "text/plain" },
-  "state": [{ "namespace": "reauth-manager", "schemaVersion": 1, "schema": { "type": "object" }, "maximumRecords": 10, "maximumBytes": 1048576, "maximumValueBytes": 262144, "migratesFrom": [] }]
-}
+{"manifestVersion": 2,"publisher": "personal","name": "reauth-manager","displayName": "账号重新授权","version": "0.14.53","description": "按分组管理重新授权与退出所有登录，支持自动授权、账号导入及邮箱换绑","license": "MIT","engines": {"codex-proxy-rs": "=3.70.1-rc.1"},"main": "bin/reauth-manager","runtime": "trustedProcess","contributes": {"management": {"version": 2},"maintenance": {}},"configurationSchema": {"type": "object","properties": {},"additionalProperties": false},"resources": {"web/index.html": "text/html","web/app.js": "text/javascript","web/app.css": "text/css","runtime/runtime.tar.gz": "application/gzip","legal/NOTICE.md": "text/plain","legal/Apache-2.0.txt": "text/plain"},"state": [{"namespace": "reauth-manager","schemaVersion": 1,"schema": {"type": "object"},"maximumRecords": 10,"maximumBytes": 1048576,"maximumValueBytes": 262144,"migratesFrom": []}]}

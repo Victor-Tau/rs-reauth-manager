@@ -69,7 +69,7 @@ const batchJobs = computed(() => batchPrefix.value ? props.jobs.filter(j => j.re
 const batchSummary = computed(() => ({ total: batchJobs.value.length, success: batchJobs.value.filter(j => j.status === 'success').length, pending: batchJobs.value.filter(isActive).length }))
 const pending = computed(() => props.jobs.some(isActive))
 const phoneJob = computed(() => props.jobs.find(j => props.enabled && j.kind === 'import' && j.status === 'running'
-  && ['import_phone', 'import_sms_sending', 'import_sms_code', 'import_sms_verifying'].includes(j.step)))
+  && ['import_phone', 'import_sms_sending', 'import_sms_code', 'import_sms_verifying', 'import_email_code', 'import_email_verifying'].includes(j.step)))
 watch(phoneJob, (current, previous) => {
   if (!previous || current) return
   const result = props.jobs.find(job => job.requestId === previous.requestId)
