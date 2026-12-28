@@ -1,3 +1,10 @@
+# v0.14.55
+
+适用于 [CPR 3.70.1-rc.1](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.1-rc.1)，Linux x86_64，glibc 2.28+。
+
+- 修复导入任务没有注册邮箱验证码处理回调的问题。现在触发邮箱验证时会显示输入卡片，提交后继续当前授权。
+- 回归验证覆盖手动补码、单次验证码提交和当前 OAuth 会话续跑。
+
 # v0.14.54
 
 适用于 [CPR 3.70.1-rc.1](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.1-rc.1)，Linux x86_64，glibc 2.28+。

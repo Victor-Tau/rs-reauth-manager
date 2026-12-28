@@ -404,7 +404,7 @@ def run(data):
         def authorize(url, expected, resume=False):
             def attempt(*, session_only=False):
                 try:
-                    return oauth.authorize_external_oauth_url(url, chat, expected_state=expected, user_agent=chat.ua, impersonate=chat.impersonate, email=email, password='' if session_only else password, mfa_client=None if session_only else ProgressMfa(secret, max_attempts=1), mail_client=read_code if data.get('mode') == 'reauth' else None, max_hops=20)
+                    return oauth.authorize_external_oauth_url(url, chat, expected_state=expected, user_agent=chat.ua, impersonate=chat.impersonate, email=email, password='' if session_only else password, mfa_client=None if session_only else ProgressMfa(secret, max_attempts=1), mail_client=read_code if data.get('mode') in {'reauth', 'import'} else None, max_hops=20)
                 except PhoneVerificationRequired:
                     return {'ok': False, 'error': 'phone_required'}
 

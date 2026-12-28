@@ -51,7 +51,7 @@ RS 网关独立插件，支持手动及按条件自动重新授权，也支持�
 
 在 [Releases](https://github.com/Victor-Tau/rs-reauth-manager/releases) 下载对应版本的 `.tar.gz` 与 `.sha256`，核对摘要后，在 RS 的插件管理中上传安装
 
-也可以使用 GitHub 来源安装，仓库填写 `Victor-Tau/rs-reauth-manager`，标签可填写 `v0.14.54` 或留空查询最新已公开发行版，选择插件 `.tar.gz` 附件，不是 GitHub 自动生成的 Source code 归档
+也可以使用 GitHub 来源安装，仓库填写 `Victor-Tau/rs-reauth-manager`，标签可填写 `v0.14.55` 或留空查询最新已公开发行版，选择插件 `.tar.gz` 附件，不是 GitHub 自动生成的 Source code 归档
 
 从 v0.14.50 起，Victor-Tau 在本仓库独立维护和发布插件。项目源自 [Lemon-57/rs-reauth-manager](https://github.com/Lemon-57/rs-reauth-manager)，沿用 [MIT 许可](LICENSE) 并保留原提交历史。
 
@@ -62,7 +62,7 @@ RS 网关独立插件，支持手动及按条件自动重新授权，也支持�
 | 项目 | 范围 |
 | --- | --- |
 | 插件 ID | `personal.reauth-manager` |
-| 当前源码版本 | `0.14.54`，公开版本以 Releases 为准 |
+| 当前源码版本 | `0.14.55`，公开版本以 Releases 为准 |
 | 宿主兼容清单 | `=3.70.1-rc.1` |
 | 制品平台 | Linux x86_64，插件入口要求 glibc 2.28+ |
 | 账号范围 | 全部套餐的 ChatGPT OAuth 账号，包含 Free |
@@ -76,7 +76,7 @@ RS 网关独立插件，支持手动及按条件自动重新授权，也支持�
 
 ## CPR 版本与构建
 
-v0.14.54 更新账号导入邮箱验证码续跑，并同步 CPR 3.70.1-rc.1 的 SDK 与打包器，使用 RPC v9。
+v0.14.55 更新账号导入邮箱验证码续跑，并同步 CPR 3.70.1-rc.1 的 SDK 与打包器，使用 RPC v9。
 
 v0.14.51 使用 Rust 核对宿主的配额策略、自动使用额度、调度安排和图标配置。实时配额窗口的变化不视为配置变更。OmniMail 的刷新间隔和域名列表由 Rust 校验，域名统一转为小写、去重并排序，最多允许 256 个启用域名。协议请求仍使用随包提供的 Python 运行环境。
 
