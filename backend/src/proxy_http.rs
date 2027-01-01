@@ -70,7 +70,7 @@ pub async fn exchange(host: &HostClient, id: &str, revision: u64, value: Value) 
         return None;
     }
     let response = host
-        .proxy_http(
+        .http().proxy(
             ProxyHttpRequest {
                 proxy_id: id.to_owned(),
                 request,

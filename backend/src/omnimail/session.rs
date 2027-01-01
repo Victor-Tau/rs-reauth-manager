@@ -5,10 +5,7 @@ use chacha20poly1305::{
     XChaCha20Poly1305 as Cipher, XNonce,
     aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
 };
-use gateway_plugin_sdk::{
-    call::host::{StateGetResult, StatePutResult},
-    client::HostClient,
-};
+use gateway_plugin_sdk::client::HostClient;
 use std::io::Write;
 
 fn key_error() -> PluginFault {
@@ -65,17 +62,8 @@ struct Access {
 static ACCESS: Mutex<Option<Access>> = Mutex::const_new(None);
 
 pub(super) async fn load(host: &HostClient) -> Result<Session, PluginFault> {
-    let reply = host
-        .call(
-            "host.state.get",
-            json!({"namespace":"reauth-manager","key":"omnimail-session"}),
-            vec![],
-        )
-        .await
-        .map_err(|e| e.into_plugin_fault())?;
     let bad = || fault("读取 OmniMail 授权失败");
-    let data: StateGetResult = serde_json::from_value(reply.result).map_err(|_| bad())?;
-    let Some(record) = data.record else {
+    let Some(record) = crate::host::read_state(host, "omnimail-session").await? else {
         return Ok(Session::default());
     };
     let mut session: Session = serde_json::from_value(record.value).map_err(|_| bad())?;
@@ -112,11 +100,9 @@ impl Session {
     }
 
     async fn write(&mut self, host: &HostClient) -> Result<u64, PluginFault> {
-        let reply = host.call("host.state.put", json!({"namespace":"reauth-manager","key":"omnimail-session","value":self,"expected_version":self.version}),vec![]).await.map_err(|e| e.into_plugin_fault())?;
-        let data: StatePutResult = serde_json::from_value(reply.result)
-            .map_err(|_| fault("OmniMail 授权保存失败，请重新登录"))?;
-        self.version = Some(data.version);
-        Ok(data.version)
+        let version = crate::host::write_state(host, "omnimail-session", json!(self), self.version).await?;
+        self.version = Some(version);
+        Ok(version)
     }
 
     pub async fn save(

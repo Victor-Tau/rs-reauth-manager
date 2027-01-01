@@ -69,6 +69,8 @@ async fn configuration(
             .is_some_and(|s| s.eq_ignore_ascii_case(old))
         || !a["quotaSettings"].is_object()
         || !a["autoUseQuotaCredits"].is_boolean()
+        || !a.get("rpmLimit").is_some_and(|v| v.is_null()
+            || v.as_u64().is_some_and(|n| n <= u32::MAX as u64))
         || a.get("concurrencyLimit").is_none()
         || a.get("notes").is_none()
     {
@@ -86,7 +88,7 @@ async fn configuration(
         "transport":data["credentialConfiguration"]["transport"],
         "proxy":proxy, "endpoint":a["outboundProxyEndpoint"],
         "quotaSettings":a["quotaSettings"], "autoUseQuotaCredits":a["autoUseQuotaCredits"],
-        "settings":account_settings(a)?
+        "rpmLimit":a["rpmLimit"], "settings":account_settings(a)?
     });
     Ok((snapshot, password.into(), secret.into()))
 }
@@ -133,7 +135,7 @@ pub(super) async fn recheck(host: &HostClient, snapshot: &Value) -> Result<(), P
 }
 
 pub(super) fn verify_identity(source: &Value, a: &Value) -> Result<(), PluginFault> {
-    // CPR updates the existing row when the provider, user and workspace match.
+    // CPR updates the existing row when the provider, user and workspace match
     if a["id"] == source["id"]
         && ["userId", "accountId"].iter().any(|key| {
             source[*key].as_str().is_some_and(|s| !s.is_empty()) && a[*key] != source[*key]
@@ -144,8 +146,8 @@ pub(super) fn verify_identity(source: &Value, a: &Value) -> Result<(), PluginFau
     Ok(())
 }
 
-// Earlier versions could clear notes before noticing that CPR reused the source row.
-// Only repair that specific row on explicit confirmation, using its current settings.
+// Earlier versions could clear notes before noticing that CPR reused the source row
+// Only repair that specific row on explicit confirmation, using its current settings
 pub(super) async fn repair_notes(
     host: &HostClient,
     job: &Job,

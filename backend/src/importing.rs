@@ -132,7 +132,7 @@ enum Submission {
     Regular(Import),
     Changed(changed_email::Request),
 }
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -498,10 +498,13 @@ pub async fn finish(host: &HostClient, job: &mut Job, current: &Worker, output: 
             if !proxies.iter().any(|p| p["id"] == selected["id"] && p["revision"] == selected["revision"] && p["enabled"] == true && p["endpoint"] == selected["endpoint"]) { return Err(fault("登录期间代理配置发生变化，已停止导入")) }
         }
         // CPR may update the source row. Keep its settings and defer login notes
-        // until the returned OAuth identity has been verified.
+        // until the returned OAuth identity has been verified
         let mut settings = current.snapshot["settings"].clone(); settings["enabled"] = json!(false);
         let source = &current.snapshot["source"];
         changed_email::recheck(host, &current.snapshot).await?;
+        if !source.is_null() {
+            settings["rpmLimit"] = source["rpmLimit"].clone();
+        }
         let mut initial = settings.clone();
         if !source.is_null() {
             initial["notes"] = Value::Null;
@@ -601,11 +604,12 @@ async fn verify(
     changed_email::verify_identity(source, a)?;
     if !source.is_null() {
         // A reused row now has the new email and notes, so only an independent
-        // source can still be compared with its pre-import snapshot.
+        // source can still be compared with its pre-import snapshot
         if source["id"] != id {
             changed_email::recheck(host, snapshot).await?;
         }
-        if ["quotaSettings", "autoUseQuotaCredits", "name", "platformIcon"].iter().any(|field| source[*field] != a[*field])
+        if source.get("rpmLimit") != a.get("rpmLimit")
+            || ["quotaSettings", "autoUseQuotaCredits", "name", "platformIcon"].iter().any(|field| source[*field] != a[*field])
             || !crate::eligible(a) || a["hasRefreshToken"] != true
             || !a["email"].as_str().zip(snapshot["email"].as_str()).is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected))
         {

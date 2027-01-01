@@ -16,7 +16,7 @@ pub async fn start(
     runtime.prepare().await?;
     let id = &job.account_id;
     let original = detail(host, id).await?;
-    require_idle(&original)?;
+    require_idle(host, &original).await?;
     let proxy = proxies::account_route(&original)?;
     let reply = host
         .call(
@@ -87,7 +87,7 @@ pub async fn start(
         return Err(fault("退出登录凭据过长，未发送退出请求"));
     }
     let latest = detail(host, id).await?;
-    require_idle(&latest)?;
+    require_idle(host, &latest).await?;
     if settings(&latest) != settings(&original)
         || latest["_credentialRevision"] != original["_credentialRevision"]
     {
@@ -106,7 +106,7 @@ pub async fn start(
     }
     let result = async {
         let disabled = detail(host, id).await?;
-        require_idle(&disabled)?;
+        require_idle(host, &disabled).await?;
         let mut expected = settings(&original);
         expected["enabled"] = json!(false);
         if settings(&disabled) != expected

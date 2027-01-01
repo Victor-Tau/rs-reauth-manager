@@ -87,6 +87,9 @@ try {
   await ready.promise
   const registration = JSON.parse((await call('management.register', {})).payload)
   assert.equal(registration.resources.length, 3)
+  for (const path of ['api/account-page', 'api/queues', 'api/subscription']) {
+    assert.ok(registration.routes.some(route => route.method === 'POST' && route.path === path))
+  }
   assert.ok(registration.routes.some(route => route.method === 'POST' && route.path === 'api/email-begin'))
   assert.ok(registration.routes.some(route => route.method === 'POST' && route.path === 'api/email-code'))
   assert.ok(registration.routes.some(route => route.method === 'POST' && route.path === 'api/import-phone'))

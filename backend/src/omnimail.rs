@@ -154,7 +154,7 @@ pub async fn check(
 
 async fn run(manager: &Arc<Mutex<Manager>>, input: Value) -> Result<Value, PluginFault> {
     let password_login = input.get("login").is_some();
-    // The private pipe can contain repeated names before catalog normalization.
+    // The private pipe can contain repeated names before catalog normalization
     let output_limit = if password_login
         || (input.get("accessToken").is_some() && input.get("mailbox").is_none())
     {

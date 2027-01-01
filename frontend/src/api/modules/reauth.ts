@@ -2,6 +2,24 @@ import type { SchedulingPolicy, EmailCodePolicy, AutomationConfig, ImportRequest
 import { request, isRecord } from '../request'
 import { parseAccounts, parseConfig, parseJobs, parseTick, parseOptions, parseEmailChanges, parseEmailCredentials, parseEmailSettings, parseMailConfig, parseMailDomains } from '../schemas/reauth'
 
+// 每次桥接只传一页，全部校验后一起更新，保留跨页选择、分组和统计
+async function accounts() {
+  const rows: ReturnType<typeof parseAccounts>['accounts'] = []
+  const ids = new Set<string>()
+  for (let page = 1; page <= 100; page++) {
+    const data = page === 1 ? await request('GET', 'api/accounts') : await request('POST', 'api/account-page', { page })
+    const batch = parseAccounts(data)
+    for (const account of batch.accounts) {
+      if (ids.has(account.id)) throw new Error('读取期间账号列表已变化，请重新刷新')
+      ids.add(account.id)
+      rows.push(account)
+    }
+    if (!isRecord(data) || data.hasMore === undefined || data.hasMore === false) return { accounts: rows }
+    if (data.hasMore !== true) throw new Error('账号分页格式无效')
+  }
+  throw new Error('账号超过本次读取上限')
+}
+
 export const api = {
   emailSettings: () => request('GET', 'api/email-settings').then(parseEmailSettings),
   saveEmailSettings: (emailSuffix: string, omniMailHost?: string, omniMailTimeoutSeconds?: number) =>
@@ -41,7 +59,7 @@ export const api = {
   importPhone: (requestId: string, action: 'send' | 'verify', value: string, attempt?: number) => request('POST', 'api/import-phone', { requestId, action, value, attempt }).then(parseTick),
   importEmailCode: (requestId: string, code: string) => request('POST', 'api/import-email-code', { requestId, code }).then(parseTick),
   importBatch: (requestId: string, accounts: ImportRequest[]) => request('POST', 'api/import-batch', { requestId, accounts }).then(parseJobs),
-  accounts: () => request('GET', 'api/accounts').then(parseAccounts),
+  accounts,
   jobs: () => request('GET', 'api/jobs').then(parseJobs),
   submit: (accountIds: string[], requestId: string) => request('POST', 'api/submit', { accountIds, requestId }).then(parseJobs),
   reauthEmailCode: (requestId: string, code: string) => request('POST', 'api/reauth-email-code', { requestId, code }).then(parseTick),

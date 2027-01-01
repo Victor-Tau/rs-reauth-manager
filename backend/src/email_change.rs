@@ -4,11 +4,7 @@ use crate::{
     host::{self, fault, now},
     worker::Worker,
 };
-use gateway_plugin_sdk::{
-    PluginFault,
-    call::host::{StateGetResult, StatePutResult},
-    client::HostClient,
-};
+use gateway_plugin_sdk::{PluginFault, client::HostClient};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -92,17 +88,7 @@ fn decode_history(value: Value) -> Result<Vec<Record>, PluginFault> {
     }
 }
 async fn load(host: &HostClient) -> Result<(Vec<Record>, Option<u64>), PluginFault> {
-    let reply = host
-        .call(
-            "host.state.get",
-            json!({"namespace":"reauth-manager","key":"email-changes"}),
-            vec![],
-        )
-        .await
-        .map_err(|e| e.into_plugin_fault())?;
-    let data: StateGetResult =
-        serde_json::from_value(reply.result).map_err(|_| fault("换绑记录读取失败"))?;
-    match data.record {
+    match crate::host::read_state(host, "email-changes").await? {
         Some(record) => Ok((decode_history(record.value)?, Some(record.version))),
         None => Ok((vec![], None)),
     }
@@ -126,9 +112,7 @@ async fn save(
     if serde_json::to_vec(&value).map_or(usize::MAX, |b| b.len()) > 240 * 1024 {
         return Err(fault("换绑记录容量已满，请先复制并清理旧记录"));
     }
-    let reply = host.call("host.state.put", json!({"namespace":"reauth-manager","key":"email-changes","value":value,"expected_version":version}), vec![]).await.map_err(|e| e.into_plugin_fault())?;
-    let _: StatePutResult =
-        serde_json::from_value(reply.result).map_err(|_| fault("换绑资料保存失败"))?;
+    crate::host::write_state(host, "email-changes", value, version).await?;
     Ok(())
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -168,17 +152,7 @@ pub(crate) fn normalize_suffix(value: &str) -> Result<String, PluginFault> {
     Ok(suffix)
 }
 async fn load_settings(host: &HostClient) -> Result<(Settings, Option<u64>), PluginFault> {
-    let reply = host
-        .call(
-            "host.state.get",
-            json!({"namespace":"reauth-manager","key":"email-settings"}),
-            vec![],
-        )
-        .await
-        .map_err(|e| e.into_plugin_fault())?;
-    let data: StateGetResult =
-        serde_json::from_value(reply.result).map_err(|_| fault("邮箱后缀设置读取失败"))?;
-    match data.record {
+    match crate::host::read_state(host, "email-settings").await? {
         Some(record) => Ok((
             serde_json::from_value(record.value).map_err(|_| fault("邮箱后缀设置格式无效"))?,
             Some(record.version),
@@ -205,9 +179,7 @@ pub async fn settings(host: &HostClient, payload: Option<&[u8]>) -> Result<Value
         Some(host) if host.trim().is_empty() => None,
         Some(host) => Some(crate::omnimail::normalize_host(&host)?),
     };
-    let reply = host.call("host.state.put", json!({"namespace":"reauth-manager","key":"email-settings","value":request,"expected_version":version}), vec![]).await.map_err(|e| e.into_plugin_fault())?;
-    let _: StatePutResult =
-        serde_json::from_value(reply.result).map_err(|_| fault("邮箱后缀设置保存失败"))?;
+    crate::host::write_state(host, "email-settings", json!(request), version).await?;
     Ok(json!(request))
 }
 fn active(record: &Record) -> bool {

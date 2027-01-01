@@ -133,3 +133,9 @@ h2, h3 { margin: 0; }
   padding-bottom: calc(var(--visible-bottom) + 1rem);
 }
 .email-change-overlay > .z-modal-panel { max-height: 100%; }
+
+.account-monitor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--z-font-size-xs); }
+.subscription { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.subscription dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 16px; margin: 0; }
+.subscription dt { color: var(--z-color-text-secondary); }
+.subscription dd { text-align: right; margin: 0; font-variant-numeric: tabular-nums; }

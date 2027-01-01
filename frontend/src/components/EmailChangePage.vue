@@ -114,9 +114,9 @@ const stageTitle = computed(() => {
 const targetError = computed(() => {
   if (!props.sourceAccount || !ready.value) return ''
   if (!props.sourceAccount.notesValid) return '请先将原账号备注更新为 原邮箱----密码----2FA 密钥，再刷新账号列表'
-  if (!savedSuffix.value) return '请先在“账户邮箱换绑 → 一键换绑配置”保存邮箱后缀，再重新打开窗口。'
+  if (!savedSuffix.value) return '请先在“账户邮箱换绑 → 一键换绑配置”保存邮箱后缀，再重新打开窗口'
   if (!newEmail.value || newEmail.value.length > 254 || newEmail.value.toLowerCase() === email.value.toLowerCase())
-    return '当前后缀生成的新邮箱无效或与原邮箱相同，请修改一键换绑配置。'
+    return '当前后缀生成的新邮箱无效或与原邮箱相同，请修改一键换绑配置'
   return ''
 })
 const queueActive = computed(() => props.jobs.some(isActive))
@@ -155,7 +155,7 @@ async function refresh() {
       optionsLoaded.value = true
     }
     if (disposed) return
-    await api.tick()
+    if (props.enabled && session.value) await api.tick()
     if (disposed || revision !== started) return
     const data = await api.emailChanges()
     if (!disposed && started === revision) {
@@ -177,9 +177,17 @@ async function saveSuffix() {
   } catch (e) { error.value = (e as Error).message }
   finally { busy.value = false }
 }
+function schedulePoll() {
+  clearTimeout(timer)
+  if (disposed || result.value || (document.hidden && !session.value)) return
+  timer = setTimeout(poll, session.value ? (props.sourceAccount ? 1000 : 2500) : 15000)
+}
+watch(() => session.value?.requestId, schedulePoll)
 async function poll() {
+  clearTimeout(timer)
+  if (disposed || (document.hidden && !session.value)) return
   await refresh()
-  if (!disposed && !result.value) timer = setTimeout(poll, props.sourceAccount ? 1000 : 2500)
+  schedulePoll()
 }
 function resetAttempt() {
   clearTimeout(timer)
@@ -258,9 +266,13 @@ const page = ref<HTMLElement | null>(null)
 let stopCentering: (() => void) | undefined
 onMounted(() => {
   if (props.sourceAccount && page.value) stopCentering = centerInFrame(page.value)
+  document.addEventListener('visibilitychange', poll)
   void poll()
 })
-onUnmounted(() => stopCentering?.())
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', poll)
+  stopCentering?.()
+})
 onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; secret.value = ''; proxy.value = ''; proxyAuth.value?.clear(); code.value = ''; revealed.value = '' })
 </script>
 
@@ -268,13 +280,13 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
   <section ref="page" class="settings-page email-page" aria-label="账户邮箱换绑">
     <div v-if="!sourceAccount"><h2 class="page-title">账户邮箱换绑</h2><p class="muted">使用原邮箱、密码与 2FA 登录，将账户换绑到新邮箱，已授权 OmniMail 时可自动获取新邮箱验证码</p></div>
     <Notice v-if="!props.enabled" tone="warning">请先开启页面顶部的插件总开关</Notice>
-    <Notice v-if="syncError" tone="warning" role="alert">进度同步失败，正在重试。{{ syncError }}</Notice>
+    <Notice v-if="syncError" tone="warning" role="alert">进度同步失败，正在重试，{{ syncError }}</Notice>
     <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>
     <Notice v-if="queueActive && !result" tone="info">授权队列正在处理，请等待队列结束后发起换绑</Notice>
     <div :class="{ 'email-layout': !sourceAccount }">
     <div class="email-form-column">
     <p v-if="sourceAccount && !ready" class="muted" role="status">正在读取 {{ email }} 的换绑状态…</p>
-    <Notice v-else-if="otherSession" tone="warning">另一个账号正在换绑，请先在“账户邮箱换绑”页完成或取消当前会话。</Notice>
+    <Notice v-else-if="otherSession" tone="warning">另一个账号正在换绑，请先在“账户邮箱换绑”页完成或取消当前会话</Notice>
     <ZCard v-else-if="active" as="div" class="settings-card" :title="stageTitle">
       <div class="settings-fields">
         <p>{{ active.email }} → {{ active.newEmail }}</p>
@@ -290,7 +302,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
     <ZCard v-else-if="result" as="div" class="settings-card" :title="statusLabels[result.status]">
       <p>{{ result.email }} → {{ result.newEmail }}</p>
       <Notice :tone="result.status === 'success' ? 'success' : 'warning'" role="status">{{ result.message }}</Notice>
-      <p v-if="result.hasCredentials" class="muted">请在“账户邮箱换绑”页的“保存资料”中查看详情。</p>
+      <p v-if="result.hasCredentials" class="muted">请在“账户邮箱换绑”页的“保存资料”中查看详情</p>
       <ChangedEmailImport v-if="result.status === 'success'" :key="result.requestId" :record="result" :jobs="jobs" :enabled="enabled" @submitted="emit('submitted')" />
       <ZButton v-if="!['success', 'review'].includes(result.status)" @click="resetAttempt">重试换绑</ZButton>
     </ZCard>
@@ -317,7 +329,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
             <label v-else class="field-label">IP 代理<ZSelect v-model="proxyMode" :options="proxyOptions" :disabled="!optionsLoaded" aria-label="换绑代理选择" /><small>可选择平台中已启用的代理，整个登录与换绑会话使用同一代理</small></label>
             <label v-if="proxyMode === 'manual'" class="field-label">IP 代理<ZInput v-model="proxy" type="password" autocomplete="new-password" placeholder="http://用户:密码@IP:端口 或 socks5://IP:端口" aria-label="换绑 IP 代理" /><small>手动代理须填写完整地址</small></label>
             <ProxyAuthFields v-if="selectedProxy?.hasAuthentication" :key="selectedProxy.id + selectedProxy.endpoint" ref="proxyAuth" :proxy="selectedProxy" />
-            <Notice v-if="sourceAccount" tone="info">登录时自动从原账号备注读取密码和 2FA 密钥，换绑成功后可在此窗口确认导入。同一用户和工作区会由 CPR 更新原账号。</Notice>
+            <Notice v-if="sourceAccount" tone="info">登录时自动从原账号备注读取密码和 2FA 密钥，换绑成功后可在此窗口确认导入，同一用户和工作区会由 CPR 更新原账号</Notice>
             <Notice v-else tone="info">换绑成功后，插件私有记录保存 新邮箱----原密码----原2FA密钥，可在“账户邮箱换绑”页的“保存资料”中查看并复制，确认结果不确定时保留待核对资料，密码和 2FA 密钥沿用原值</Notice>
             <p v-if="!sourceAccount" class="muted">此页面可处理尚未导入 CPR 的账户，已有 CPR 账户的备注与 OAuth 授权需在换绑后另行更新</p>
             <div class="form-actions"><ZButton type="primary" :loading="busy" :disabled="busy || !ready || !props.enabled || queueActive" @click="submit">登录并发送换绑验证码</ZButton></div>
@@ -329,7 +341,7 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); password.value = ''; s
       <div v-if="progressRecord.logs?.length" ref="logPanel" class="email-logs live-logs" role="log" aria-label="换绑进度日志" tabindex="0">
         <p v-for="(log, index) in progressRecord.logs" :key="index">[{{ displayTime(log.at) }}] {{ log.message }}</p>
       </div>
-      <p v-if="active" class="muted">关闭窗口不会取消换绑。再次点击该账号的“换绑”可继续查看。</p>
+      <p v-if="active" class="muted">关闭窗口不会取消换绑，再次点击该账号的“换绑”可继续查看</p>
     </template>
     </div>
     <aside v-if="!sourceAccount" class="email-side-column" aria-label="换绑结果">

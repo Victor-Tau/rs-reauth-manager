@@ -34,7 +34,9 @@ try {
         window.__calls.push(input)
         const data = input.body ? JSON.parse(input.body) : {}
         let result
-        if (input.path === 'api/accounts') result = { accounts }
+        if (input.path === 'api/queues') result = { observedAt: Date.now(), accounts: data.accountIds.map((accountId) => ({ accountId, ordinary: { waiting: 0, inFlight: 0 }, reserved: { waiting: 0, inFlight: 0 } })) }
+        else if (input.path === 'api/subscription') result = { subscription: { planType: 'team', isActive: true, isDelinquent: false, willRenew: null, expiresAt: null, graceEndsAt: null, observedAt: new Date().toISOString() } }
+        else if (input.path === 'api/accounts') result = { accounts }
         else if (input.path === 'api/jobs') result = { jobs, enabled, automation, ...scheduling }
         else if (input.path === 'api/email-changes') result = { records: emailRecords }
         else if (input.path === 'api/email-settings') {
@@ -137,6 +139,16 @@ try {
     await scope.getByText('插件已开启', { exact: true }).waitFor()
     await scope.getByText('直连（不使用代理）', { exact: true }).first().waitFor()
     await scope.getByText('额度暂停', { exact: true }).first().waitFor()
+    await scope.getByText('空闲', { exact: true }).first().waitFor()
+    const queryPlan = scope.getByRole('button', { name: '查询订阅 fixture@example.com' })
+    const subscription = scope.getByRole('dialog', { name: '订阅状态' })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await queryPlan.click()
+      await subscription.getByText('付款逾期').waitFor()
+      assert.equal(await child.evaluate(() => window.__calls.filter(c => c.path === 'api/subscription').length), 1)
+      await page.keyboard.press('Escape')
+      await subscription.waitFor({ state: 'hidden' })
+    }
     if (process.argv.includes('--import-only')) {
       await verifyImport(page, scope, child, width, errors)
       await page.close()

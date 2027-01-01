@@ -173,16 +173,38 @@ export function useReauthManager() {
     } finally { busy.value = false }
   }
   async function cancel(job?: Job) { busy.value = true; error.value = ''; try { receiveJobs((await api.cancel(job?.requestId || null)).jobs) } catch (e) { error.value = (e as Error).message } finally { busy.value = false } }
+  function schedule() {
+    clearTimeout(timer)
+    if (destroyed || polling || (!active.value && globalThis.document?.hidden)) return
+    timer = setTimeout(poll, active.value ? 3000 : enabled.value ? 15000 : 30000)
+  }
   async function poll() {
     if (destroyed || polling) return
     polling = true
     try {
-      if (!busy.value) { if (enabled.value) await api.tick(); if (await refreshJobs()) accounts.value = (await api.accounts()).accounts }
+      if (!busy.value && !loading.value) {
+        if (enabled.value && active.value) await api.tick()
+        if (await refreshJobs()) accounts.value = (await api.accounts()).accounts
+      }
     } catch (e) { error.value = (e as Error).message }
-    finally { polling = false; if (!destroyed) timer = setTimeout(poll, 3000) }
+    finally { polling = false; schedule() }
   }
-  onMounted(async () => { await load(); await poll() })
-  onUnmounted(() => { destroyed = true; clearTimeout(timer) })
+  function visibility() {
+    clearTimeout(timer)
+    if (document.hidden) schedule()
+    else void poll()
+  }
+  watch([active, enabled], schedule)
+  onMounted(async () => {
+    globalThis.document?.addEventListener('visibilitychange', visibility)
+    await load()
+    schedule()
+  })
+  onUnmounted(() => {
+    destroyed = true
+    clearTimeout(timer)
+    globalThis.document?.removeEventListener('visibilitychange', visibility)
+  })
   return { accounts, jobs, blockedAccountIds, selected, loading, busy, error, enabled, loaded, pageIndeterminate, search, plan, group, groupOptions, filter, page, pageSize, showConfirm, targets, jobOf, resultOf, ready, logoutReady, showLogout, logoutTargets, confirmLogout, submitLogout, chosenLogout, active, success, failed, eligibleCount, planOptions, filtered, visible, pageCandidates, pageSelected, chosen, selectOne, selectPage, showResults, load, setEnabled, confirm, submit, cancel, showForce, forceTarget, forceSource, forceWorkspace, forceConfirmed, canForce, openForce, submitForce, selectsOriginalWorkspace, detectWorkspaces, showFreeFallback, freeTarget, freeSource, freeConfirmed, canFreeFallback, openFreeFallback, submitFreeFallback }
 }
 

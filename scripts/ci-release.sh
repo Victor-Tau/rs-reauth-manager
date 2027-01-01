@@ -45,6 +45,8 @@ pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend build
 cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked -- --test-threads=1
 python -B -m unittest discover -s verification -p 'test_*.py'
+node verification/conventions.mjs
+node verification/bridge-test.mjs
 node verification/batch-test.mjs
 cargo +1.99.1 build -j 1 --manifest-path backend/Cargo.toml --locked
 node verification/protocol-test.mjs
@@ -58,9 +60,11 @@ git -C .cache/cpr fetch --depth 1 origin "$sdk_revision"
 git -C .cache/cpr checkout --detach FETCH_HEAD
 CARGO_TARGET_DIR="$PWD/.cache/cpr-target" cargo +1.99.1 build -j 1 \
   --manifest-path .cache/cpr/backend/Cargo.toml -p codex-proxy-plugin-cli --release --locked
-.cache/cpr-target/release/cpr-plugin package --manifest plugin.json \
-  --binary backend/target/x86_64-unknown-linux-gnu/release/reauth-manager \
-  --target x86_64-unknown-linux-gnu --resource-map web=frontend/dist --output-dir dist
+cli=.cache/cpr-target/release/cpr-plugin
+inputs=(--manifest plugin.json --binary backend/target/x86_64-unknown-linux-gnu/release/reauth-manager
+  --target x86_64-unknown-linux-gnu --resource-map web=frontend/dist)
+"$cli" check "${inputs[@]}" --json
+"$cli" package "${inputs[@]}" --output-dir dist
 python scripts/page_resources.py
 SDK_REVISION="$sdk_revision" cargo +1.99.1 test -j 1 --manifest-path backend/Cargo.toml --locked --test package -- --ignored --test-threads=1 --nocapture
 

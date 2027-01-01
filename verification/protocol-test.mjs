@@ -11,7 +11,7 @@ const worker = fileURLToPath(new URL('./fake-worker.py', import.meta.url))
 const stateSchema = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8')).state[0].schema
 const innerAuthorization = 'https://auth.openai.com/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: 'fixture', redirect_uri: 'http://127.0.0.1:1455/auth/callback', state: 'fixture', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256' })
 const nativeAuthorization = 'https://chatgpt.com/codex/desktop-auth?' + new URLSearchParams({ authorize_url: innerAuthorization, codex_streamlined_login: 'true', no_universal_links: '1' })
-const make = (id, prefix = id) => ({ id, provider: 'openai', name: `team+${prefix}@example.com+workspace3`, email: `${prefix}@example.com`, authenticationKind: 'oauth', enabled: id !== 'disabled', planType: 'team', status: 'error', notes: `${prefix}@example.com----fixture-password----GEZDGNBVGY3TQOJQ`, outboundProxyEndpoint: 'http://127.0.0.1:21001', accountId: 'original-workspace', groups: [{ id: 'g1', name: 'Team' }], weight: 3, concurrencyLimit: null, modelAccess: { mode: 'all' }, quotaLimits: { weekly: 90 }, hasRefreshToken: true, accessTokenExpiresAt: '2026-10-23T00:00:00Z', capacity: { usedSlots: 0, totalSlots: null } })
+const make = (id, prefix = id) => ({ id, provider: 'openai', name: `team+${prefix}@example.com+workspace3`, email: `${prefix}@example.com`, authenticationKind: 'oauth', enabled: id !== 'disabled', planType: 'team', status: 'error', notes: `${prefix}@example.com----fixture-password----GEZDGNBVGY3TQOJQ`, outboundProxyEndpoint: 'http://127.0.0.1:21001', accountId: 'original-workspace', groups: [{ id: 'g1', name: 'Team' }], weight: 3, concurrencyLimit: null, rpmLimit: null, modelAccess: { mode: 'all' }, quotaLimits: { weekly: 90 }, hasRefreshToken: true, accessTokenExpiresAt: '2026-10-23T00:00:00Z', capacity: { usedSlots: 0, totalSlots: null } })
 const accounts = [make('good'), make('disabled'), make('slow'), make('failed'), make('direct_null'), make('bad_notes'), make('changed'), make('active'), make('uncertain')]
 accounts.find(a => a.id === 'direct_null').outboundProxyEndpoint = null
 accounts.find(a => a.id === 'bad_notes').notes = 'different@example.com----fixture-password----GEZDGNBVGY3TQOJQ'
@@ -117,6 +117,14 @@ async function callback(meta, payload) {
     if (a.id === 'fb_postcheck') a.enabled = true
     return result(meta.id, {}, { account_id: a.id, credential_revision: revision })
   }
+  if (meta.method === 'host.services.call') {
+    assert.equal(data.operation, 'accounts.subscription')
+    assert.equal(data.input[1], null)
+    return result(meta.id, { Ok: data.input[0] === 'good' ? {
+      upstream: { private: 'fixture-private-subscription' }, plan_type: 'team', is_active: true,
+      is_delinquent: false, will_renew: null, observed_at: '2026-12-31T00:00:00Z'
+    } : null })
+  }
   if (meta.method === 'host.state.get') return result(meta.id, { record: records.get(data.key) || null })
   if (meta.method === 'host.state.put') {
     assert.equal(stateSchema.type, 'object')
@@ -142,7 +150,15 @@ async function callback(meta, payload) {
   if (meta.method === 'host.http.dispatch') {
     const url = new URL(meta.params.uri, 'http://mock.invalid')
     let dataReply, status = 200, code = 200
-    if (url.pathname === '/api/admin/proxies') {
+    if (url.pathname === '/api/admin/queues') {
+      assert.equal(meta.params.method, 'POST')
+      assert.deepEqual(data.clientKeyIds, [])
+      dataReply = { accounts: data.accountIds.map(accountId => ({
+        accountId, ordinary: { waiting: accountId === 'waiting' ? 1 : 0, inFlight: 0 },
+        reserved: { waiting: accountId === 'unknown_queue' ? null : 0, inFlight: accountId === 'reserved' ? 1 : 0 }
+      })), clientKeys: [] }
+    }
+    else if (url.pathname === '/api/admin/proxies') {
       assert.equal(meta.params.method, 'GET'); assert.equal(url.searchParams.get('pageSize'), '200')
       dataReply = pageOf(proxies, Number(url.searchParams.get('page')), proxyPageSize)
       if (invalidProxyPage) dataReply.page.totalPages = 101
@@ -193,7 +209,7 @@ async function callback(meta, payload) {
       importUpdates.push(structuredClone(data)); const a = accounts.find(a => a.id === data.accountId); assert.ok(a)
       if (importUpdateFailure) { status = 502; code = 50201; dataReply = null }
       else {
-        for (const k of ['notes', 'enabled', 'concurrencyLimit', 'weight', 'modelAccess', 'name', 'platformIcon']) {
+        for (const k of ['notes', 'enabled', 'concurrencyLimit', 'rpmLimit', 'weight', 'modelAccess', 'name', 'platformIcon']) {
           if (k in data) a[k] = structuredClone(data[k])
         }
         a.groups = groups.filter(g => data.groupIds.includes(g.id))
@@ -302,7 +318,7 @@ const check = name => { passed++; console.log(`PASS ${name}`) }
 try {
   await start()
   check('RPC v9 handshake uses SDK default stage budgets')
-  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 27); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/omnimail-check')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-phone')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-email-code')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
+  const reg = JSON.parse((await call('management.register', {}, Buffer.alloc(0), 'registration')).payload.toString()); assert.equal(reg.resources.length, 3); assert.equal(reg.routes.length, 30); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/omnimail-check')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-phone')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-email-code')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/workspace-detect')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/logout')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/import-batch')); assert.ok(reg.routes.some(r => r.path === 'api/email-begin')); assert.ok(reg.routes.some(r => r.method === 'POST' && r.path === 'api/reauth-email-code')); assert.ok(!reg.resources.some(r => r.path.includes('runtime'))); check('Only UI resources are exposed, protocol runtime stays private')
   const largeContext = { method: 'GET', uri: '/plugin/api/jobs', http_version: 'HTTP/1.1', headers: [{ name: 'x-fixture', value: Buffer.alloc(70000, 'x').toString('base64') }], peer_addr: null, client_ip: null }
   const contextual = await call('management.handle', { method: 'GET', path: 'api/jobs', query: '', content_type: null, headers: [] }, Buffer.alloc(0), 'management', largeContext)
   assert.equal(contextual.result.status, 200); assert.ok(!contextual.payload.includes('fixture-private-context')); check('RPC v9 carries large request context separately from metadata and business JSON')
@@ -313,12 +329,40 @@ try {
   assert.equal(listing.value.accounts.find(a => a.id === 'bad_notes').notesValid, false); check('Notes must match original account email')
   assert.deepEqual(listing.value.accounts.find(a => a.id === 'good').groups, [{ id: 'g1', name: 'Team' }, { id: 'g2', name: 'Shared Group' }]); assert.deepEqual(listing.value.accounts.find(a => a.id === 'free').groups, []); check('RS group names and multiple memberships are returned without leaking unrelated fields')
   assert.equal((await submit(['good', 'good'])).status, 400); assert.equal((await submit(['../escape'])).status, 400); assert.equal((await submit([])).status, 400); check('Reject duplicate, malformed and empty selections')
+  const snapshot = await request('queues', { accountIds: ['reserved', 'unknown_queue'] })
+  assert.equal(snapshot.value.accounts[0].reserved.inFlight, 1)
+  assert.equal(snapshot.value.accounts[1].reserved.waiting, null)
+  for (const accountIds of [[], ['a', 'a'], ['../escape'], Array(101).fill('a')])
+    assert.equal((await request('queues', { accountIds })).status, 400)
+  check('Queue snapshots preserve unavailable counts and validate page IDs')
+  const sub = (await request('subscription', { accountId: 'good' })).value.subscription
+  assert.equal(sub.planType, 'team'); assert.equal(sub.isDelinquent, false)
+  assert.equal(sub.willRenew, null); assert.ok(!JSON.stringify(sub).includes('fixture-private'))
+  assert.equal((await request('subscription', { accountId: 'free' })).value.subscription, null)
+  assert.equal((await request('subscription', { accountId: 'api_key' })).status, 400)
+  check('Subscription diagnostics retain unknowns and exclude upstream identifiers')
+  assert.equal((await request('account-page', { page: 101 })).status, 400)
+  const extra = Array.from({length: 88}, (_, i) => make('page_' + i))
+  accounts.push(...extra)
+  assert.equal((await request('accounts')).value.hasMore, true)
+  const next = (await request('account-page', { page: 2 })).value
+  assert.equal(next.hasMore, false); assert.equal(next.accounts.at(-1).id, 'page_87')
+  accounts.splice(-extra.length)
+  check('Account page boundaries use unfiltered host totals')
   const requestId = randomUUID(); await submit(['good'], requestId); await submit(['good'], requestId); assert.equal(records.get('queue').value.jobs.length, 1); assert.equal(starts.length, 0); check('Submission is idempotent and GET/submission never starts a login')
   assert.equal((await submit(['good'])).status, 400); check('Concurrent submissions cannot duplicate an account')
   const before = structuredClone(accounts.find(a => a.id === 'good')); await tick(); assert.equal(starts.length, 1, job('good').message); assert.equal(completes.length, 0); const done = await finish('good'); assert.equal(done.status, 'success'); const after = accounts.find(a => a.id === 'good'); for (const k of ['enabled', 'groups', 'notes', 'weight', 'concurrencyLimit', 'outboundProxyEndpoint', 'name', 'accountId', 'quotaLimits']) assert.deepEqual(after[k], before[k]); check('Real SDK process completes native OAuth start/complete and verifies unchanged configuration')
   await submit(['disabled']); assert.equal((await finish('disabled')).status, 'success'); assert.equal(accounts.find(a => a.id === 'disabled').enabled, false); check('Disabled account remains disabled after reauthorization')
   const freeBefore = structuredClone(free); const freeStarts = starts.length, freeCompletes = completes.length; await submit(['free']); assert.equal((await finish('free')).status, 'success'); assert.equal(starts.length, freeStarts + 1); assert.equal(completes.length, freeCompletes + 1); for (const k of ['id', 'enabled', 'groups', 'notes', 'outboundProxyEndpoint', 'name', 'accountId', 'planType']) assert.deepEqual(free[k], freeBefore[k]); check('Free account completes original-account authorization while preserving proxy and configuration')
   for (const id of ['bad_notes', 'active', 'api_key', 'other_provider']) { const old = starts.length; await submit([id]); assert.equal((await finish(id)).status, 'failed'); assert.equal(starts.length, old) } check('Invalid notes, active requests and unsupported credentials stop before login')
+  for (const id of ['reserved', 'unknown_queue', 'waiting']) {
+    accounts.push(make(id)); revisions.set(id, 1)
+    const old = starts.length
+    await submit([id]); assert.equal((await finish(id)).status, 'failed')
+    assert.match(job(id).message, /排队|实时队列/); assert.equal(starts.length, old)
+    accounts.pop(); revisions.delete(id)
+  }
+  check('Reserved leases, waiting requests and unavailable counts stop operations')
   assert.match(job('active').message, /1 个在途请求/)
   const unknownCapacity = make('unknown_capacity'); unknownCapacity.capacity.usedSlots = null; accounts.push(unknownCapacity); revisions.set(unknownCapacity.id, 1)
   const beforeUnknownCapacity = starts.length; await submit([unknownCapacity.id]); assert.equal((await finish(unknownCapacity.id)).status, 'failed'); assert.match(job(unknownCapacity.id).message, /无法读取账号实时并发状态/); assert.equal(starts.length, beforeUnknownCapacity)
@@ -1049,7 +1093,7 @@ try {
   assert.equal((await request('email-begin', { ...emailBody(), proxyUrl: 'ftp://invalid' })).status, 400)
   assert.equal((await request('email-begin', { ...emailBody(), proxyUrl: '', outboundProxyId: 'missing-proxy' })).status, 400)
   const source = proxyAccount('email_platform_source')
-  Object.assign(source, { name: source.email, userId: 'source-user', quotaSettings: { weekly: { limitPercent: 77, warmup: { model: 'example' } } }, autoUseQuotaCredits: true, modelAccess: { mode: 'allowlist', models: ['example', 'sample'] }, weight: 29, concurrencyLimit: 3 })
+  Object.assign(source, { name: source.email, userId: 'source-user', quotaSettings: { weekly: { limitPercent: 77, warmup: { model: 'example' } } }, autoUseQuotaCredits: true, modelAccess: { mode: 'allowlist', models: ['example', 'sample'] }, weight: 29, concurrencyLimit: 3, rpmLimit: 35 })
   importTransports.set(source.id, 'prefer_websocket')
   const original = structuredClone(source)
   const bound = { ...emailBody(source.id), proxyUrl: '', sourceAccount: { id: source.id, endpoint: source.outboundProxyEndpoint }, newEmail: source.id + '@bb.com' }
@@ -1133,7 +1177,7 @@ try {
   const migrated = accounts.find(a => a.id === migratedJob.accountId)
   assert.equal(migrated.userId, 'new-user')
   assert.equal(migrated.accountId, 'new-workspace')
-  for (const key of ['quotaSettings', 'autoUseQuotaCredits', 'modelAccess', 'concurrencyLimit', 'weight', 'enabled', 'groups', 'outboundProxyEndpoint']) assert.deepEqual(migrated[key], original[key])
+  for (const key of ['quotaSettings', 'autoUseQuotaCredits', 'modelAccess', 'concurrencyLimit', 'rpmLimit', 'weight', 'enabled', 'groups', 'outboundProxyEndpoint']) assert.deepEqual(migrated[key], original[key])
   assert.equal(migrated.notes, bound.newEmail + '----fixture-password----GEZDGNBVGY3TQOJQ')
   assert.equal(importTransports.get(migrated.id), 'prefer_websocket')
   assert.deepEqual(source, original)

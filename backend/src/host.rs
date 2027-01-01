@@ -3,7 +3,7 @@
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
     call::{
-        host::{StateGetResult, StatePutResult},
+        host::{StateGetRequest, StatePutRequest, StateRecord},
         middleware::{MiddlewareHeader, http::Version},
     },
     client::{HostClient, HttpBody, HttpFrame, HttpRequest},
@@ -24,24 +24,45 @@ pub fn query(path: &str, pairs: &[(&str, &str)]) -> String {
     query.extend_pairs(pairs.iter().copied());
     format!("{path}?{}", query.finish())
 }
+pub async fn read_state(host: &HostClient, key: &str) -> Result<Option<StateRecord>, PluginFault> {
+    let result = host
+        .state()
+        .get(StateGetRequest {
+            namespace: "reauth-manager".into(),
+            key: key.into(),
+        })
+        .await?;
+    Ok(result.record)
+}
+
+pub async fn write_state(
+    host: &HostClient,
+    key: &str,
+    value: Value,
+    expected_version: Option<u64>,
+) -> Result<u64, PluginFault> {
+    let result = host
+        .state()
+        .put(StatePutRequest {
+            namespace: "reauth-manager".into(),
+            key: key.into(),
+            value,
+            expected_version,
+        })
+        .await?;
+    Ok(result.version)
+}
+
 pub async fn load(host: &HostClient) -> Result<(crate::Queue, Option<u64>), PluginFault> {
-    let reply = host
-        .call(
-            "host.state.get",
-            json!({"namespace":"reauth-manager","key":"queue"}),
-            vec![],
-        )
-        .await
-        .map_err(|e| e.into_plugin_fault())?;
-    let data: StateGetResult =
-        serde_json::from_value(reply.result).map_err(|_| fault("任务状态读取失败"))?;
-    match data.record {
+    match read_state(host, "queue").await? {
         Some(record) => {
             let mut value = record.value;
             if let Some(config) = value.get_mut("automation").and_then(Value::as_object_mut)
                 && let Some(hours) = config.remove("cooldownHours")
             {
-                let hours = hours.as_u64().filter(|h| (1..=168).contains(h))
+                let hours = hours
+                    .as_u64()
+                    .filter(|h| (1..=168).contains(h))
                     .ok_or_else(|| fault("旧版冷却时间无效"))?;
                 config.entry("cooldownMinutes").or_insert(json!(hours * 60));
             }
@@ -61,9 +82,7 @@ pub async fn save(
 ) -> Result<(), PluginFault> {
     let mut saved = queue.clone();
     crate::trim_log_history(&mut saved);
-    let reply = host.call("host.state.put", json!({"namespace":"reauth-manager","key":"queue","value":saved,"expected_version":version}), vec![]).await.map_err(|e| e.into_plugin_fault())?;
-    let _: StatePutResult =
-        serde_json::from_value(reply.result).map_err(|_| fault("任务保存失败"))?;
+    write_state(host, "queue", json!(saved), version).await?;
     Ok(())
 }
 pub async fn admin(
@@ -83,7 +102,8 @@ pub async fn admin(
         None => (vec![], HttpBody::empty()),
     };
     let mut reply = host
-        .dispatch_http(HttpRequest {
+        .admin()
+        .dispatch(HttpRequest {
             settings: Value::Null,
             method: method.into(),
             uri: path.into(),

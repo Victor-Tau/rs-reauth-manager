@@ -5,6 +5,8 @@ import StatTile from './components/StatTile.vue'
 import AutomationPage from './components/AutomationPage.vue'
 import ImportPage from './components/ImportPage.vue'
 import EmailChangePage from './components/EmailChangePage.vue'
+import SubscriptionDialog from './components/SubscriptionDialog.vue'
+import { useQueues } from './useQueues'
 import JobLogs from './components/JobLogs.vue'
 import { Search, RefreshCw, KeyRound, Square, X, LogOut, CircleCheck, ListChecks, Settings2, UserPlus, Inbox, Hourglass, CircleX, ShieldAlert, Layers, Mail } from '@lucide/vue'
 import { ZConfigProvider } from '@codex-proxy/ui/config-provider'
@@ -28,6 +30,8 @@ import type { Account } from './types'
 
 const section = ref<'accounts' | 'config' | 'import' | 'email'>('accounts')
 const { accounts, jobs, blockedAccountIds, selected, loading, busy, enabled, error, search, plan, group, groupOptions, filter, page, pageSize, showConfirm, targets, jobOf, resultOf, ready, logoutReady, showLogout, logoutTargets, confirmLogout, submitLogout, chosenLogout, active, success, failed, eligibleCount, planOptions, filtered, visible, pageSelected, pageIndeterminate, loaded, chosen, selectOne, selectPage, showResults, load, setEnabled, confirm, submit, cancel, pageCandidates, showForce, forceTarget, forceSource, forceWorkspace, forceConfirmed, canForce, openForce, submitForce, selectsOriginalWorkspace, detectWorkspaces, showFreeFallback, freeTarget, freeSource, freeConfirmed, canFreeFallback, openFreeFallback, submitFreeFallback } = useReauthManager()
+const subscriptionAccount = ref<Account | null>(null)
+const { queueHint, queueStatus } = useQueues(visible, () => section.value === 'accounts' && enabled.value)
 const logRequestId = ref('')
 const logJob = computed(() => jobs.value.find(job => job.requestId === logRequestId.value))
 const showLogs = computed({ get: () => !!logRequestId.value, set: value => { if (!value) logRequestId.value = '' } })
@@ -137,6 +141,10 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
                 <span class="email">{{ row.email || row.name }}</span>
                 <small v-if="blockedAccountIds.has(row.id)" class="danger">自动授权已停止，请核对后手动重新授权</small>
                 <div v-if="!compact" class="identity-meta"><ZTag :type="planType(row.planType)" size="small">{{ planLabel(row.planType || 'unknown') }}</ZTag><template v-if="row.groups.length"><ZTag v-for="g in row.groups" :key="g.id" size="small" :title="g.name">{{ g.name }}</ZTag></template><span v-else class="muted">未分组</span></div>
+                <div class="account-monitor">
+                  <span v-if="enabled" class="muted" :title="queueHint(row.id)">{{ queueStatus(row.id) }}</span>
+                  <ZButton variant="link" size="small" :disabled="!enabled" :aria-label="`查询订阅 ${row.email || row.name}`" @click="subscriptionAccount = row">查询订阅</ZButton>
+                </div>
                 <div v-if="compact" class="mobile-details">
                   <span class="mobile-line"><ZTag :type="statusTone(row)" size="small">{{ statusText(row) }}</ZTag><ZTag :type="row.notesValid ? 'success' : 'danger'" size="small">{{ row.notesValid ? '资料齐全' : '备注待检查' }}</ZTag></span>
                   <span class="mono">{{ proxyText(row) }}</span>
@@ -176,6 +184,7 @@ const resultTone = (a: Account) => jobTone(resultOf(a))
         <ZPagination v-model:current-page="page" v-model:page-size="pageSize" class="pager" :total="filtered.length" :page-sizes="[10, 20, 50, 100]" />
       </ZCard>
     </section>
+    <SubscriptionDialog v-model="subscriptionAccount" />
     <ZDialog v-model="showEmailChange" title="账户邮箱换绑" width="38rem" :close-on-click-modal="false">
       <EmailChangePage v-if="changeAccount" :key="changeAccount.id" :source-account="changeAccount" @submitted="load" :enabled="enabled" :jobs="jobs" />
       <template #footer><ZButton @click="showEmailChange = false">关闭窗口</ZButton></template>

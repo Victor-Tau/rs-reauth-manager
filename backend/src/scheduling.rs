@@ -168,7 +168,7 @@ pub(super) async fn finish(
         {
             return Err(fault("账号配置或凭据状态未通过启用校验，未启用调度"));
         }
-        require_idle(&before)?;
+        require_idle(host, &before).await?;
         // 只切换调度开关，不调用恢复接口或清除宿主的限额及冷却状态
         admin(
             host,

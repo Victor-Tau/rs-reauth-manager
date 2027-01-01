@@ -22,7 +22,9 @@ export function installPreview() {
   const encode = (body: unknown) => ({ status: 200, contentType: 'application/json', body: new TextEncoder().encode(JSON.stringify(body)).buffer as ArrayBuffer })
   window.codexProxyPlugin = { version: 2, theme, async request(input) {
     const body = input.body ? JSON.parse(input.body) : {}
-    if (input.path === 'api/accounts') return encode({ accounts })
+    if (input.path === 'api/queues') return encode({ observedAt: Date.now(), accounts: body.accountIds.map((accountId: string) => ({ accountId, ordinary: { waiting: 0, inFlight: 0 }, reserved: { waiting: 0, inFlight: 0 } })) })
+    else if (input.path === 'api/subscription') return encode({ subscription: { planType: 'team', isActive: true, isDelinquent: false, willRenew: null, expiresAt: null, graceEndsAt: null, observedAt: new Date().toISOString() } })
+    else if (input.path === 'api/accounts') return encode({ accounts })
     if (input.path === 'api/jobs') return encode({ jobs, enabled, automation, emailCodePolicy, ...scheduling })
     if (input.path === 'api/options') return encode({ groups: [{ id: 'preview-primary', name: '示例部署组' }, { id: 'preview-shared', name: '跨区域共享账号组' }], proxies: [{ id: 'preview-proxy', name: '示例代理', endpoint: 'http://127.0.0.1:21001', enabled: true, hasAuthentication: false }] })
     if (input.path === 'api/email-changes') return encode({ records: [...emailChanges].reverse() })

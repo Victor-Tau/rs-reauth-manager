@@ -6,6 +6,7 @@ mod email_change;
 mod host;
 mod importing;
 mod logout;
+mod monitor;
 mod omnimail;
 mod proxies;
 mod proxy_http;
@@ -292,6 +293,9 @@ fn registration() -> ManagementRegistration {
     ManagementRegistration {
         routes: [
             ("GET", "api/accounts"),
+            ("POST", "api/account-page"),
+            ("POST", "api/queues"),
+            ("POST", "api/subscription"),
             ("GET", "api/jobs"),
             ("GET", "api/options"),
             ("POST", "api/import"),
@@ -374,19 +378,24 @@ fn notes_valid(a: &Value) -> bool {
     login_from_notes(a).is_ok()
 }
 fn settings(a: &Value) -> Value {
-    // Snapshot configuration only. CPR's quota.windows contains live observations.
+    // Snapshot configuration only. CPR's quota.windows contains live observations
     json!({
         "id":a["id"], "email":a["email"], "name":a["name"], "enabled":a["enabled"],
         "notes":a["notes"], "groups":a["groups"], "proxy":a["outboundProxyEndpoint"],
         "proxyBinding":a["_proxyBinding"], "weight":a["weight"],
-        "concurrencyLimit":a["concurrencyLimit"], "modelAccess":a["modelAccess"],
+        "concurrencyLimit":a["concurrencyLimit"], "rpmLimit":a["rpmLimit"], "modelAccess":a["modelAccess"],
         "quotaLimits":a["quotaLimits"], "quotaSettings":a["quotaSettings"],
         "autoUseQuotaCredits":a["autoUseQuotaCredits"], "scheduleDuty":a["scheduleDuty"],
         "platformIcon":a["platformIcon"], "accountId":a["accountId"],
         "userId":a["userId"], "planType":a["planType"]
     })
 }
-fn require_idle(a: &Value) -> Result<(), PluginFault> {
+async fn require_idle(host: &HostClient, a: &Value) -> Result<(), PluginFault> {
+    require_free_capacity(a)?;
+    let id = a["id"].as_str().ok_or_else(|| fault("账号 ID 无效"))?;
+    monitor::idle_check(host, id).await
+}
+fn require_free_capacity(a: &Value) -> Result<(), PluginFault> {
     match a["capacity"]["usedSlots"].as_u64() {
         Some(0) => Ok(()),
         Some(used) => Err(fault(&format!(
@@ -435,34 +444,46 @@ async fn detail(host: &HostClient, id: &str) -> Result<Value, PluginFault> {
     a["_proxyBinding"] = proxies::binding(host, &a).await?;
     Ok(a)
 }
+async fn account_page(host: &HostClient, page: u16) -> Result<Value, PluginFault> {
+    let mut rows = vec![];
+    let data = admin(
+        host,
+        "GET",
+        &format!("/api/admin/accounts?provider=openai&page={page}&pageSize=100"),
+        None,
+    )
+    .await?;
+    let items = data["items"]
+        .as_array()
+        .ok_or_else(|| fault("账号列表格式无效"))?;
+    for a in items.iter().filter(|a| eligible(a)) {
+        let groups = a["groups"]
+            .as_array()
+            .ok_or_else(|| fault("账号分组格式无效"))?
+            .iter()
+            .map(
+                |group| match (group["id"].as_str(), group["name"].as_str()) {
+                    (Some(id), Some(name)) => Ok(json!({"id":id,"name":name})),
+                    _ => Err(fault("账号分组格式无效")),
+                },
+            )
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.push(json!({"id":a["id"],"name":a["name"],"email":a["email"],"enabled":a["enabled"],"planType":a["planType"],"status":a["status"],"accessTokenExpiresAt":a["accessTokenExpiresAt"],"proxy":a["outboundProxyEndpoint"],"notesValid":notes_valid(a),"groups":groups,"workspaceId":a["accountId"]}));
+    }
+    let more = data["page"]["totalPages"].as_u64()
+        .map_or(items.len() == 100, |pages| pages > u64::from(page));
+    if more && (page >= 100 || items.is_empty()) {
+        return Err(fault("账号分页无效或超过本次读取上限"));
+    }
+    Ok(json!({"accounts":rows,"hasMore":more}))
+}
+
 async fn rows(host: &HostClient) -> Result<Value, PluginFault> {
     let mut rows = vec![];
-    for page in 1..=100u16 {
-        let data = admin(
-            host,
-            "GET",
-            &format!("/api/admin/accounts?provider=openai&page={page}&pageSize=100"),
-            None,
-        )
-        .await?;
-        let items = data["items"]
-            .as_array()
-            .ok_or_else(|| fault("账号列表格式无效"))?;
-        for a in items.iter().filter(|a| eligible(a)) {
-            let groups = a["groups"]
-                .as_array()
-                .ok_or_else(|| fault("账号分组格式无效"))?
-                .iter()
-                .map(
-                    |group| match (group["id"].as_str(), group["name"].as_str()) {
-                        (Some(id), Some(name)) => Ok(json!({"id":id,"name":name})),
-                        _ => Err(fault("账号分组格式无效")),
-                    },
-                )
-                .collect::<Result<Vec<_>, _>>()?;
-            rows.push(json!({"id":a["id"],"name":a["name"],"email":a["email"],"enabled":a["enabled"],"planType":a["planType"],"status":a["status"],"accessTokenExpiresAt":a["accessTokenExpiresAt"],"proxy":a["outboundProxyEndpoint"],"notesValid":notes_valid(a),"groups":groups,"workspaceId":a["accountId"]}));
-        }
-        if items.len() < 100 {
+    for page in 1..=100 {
+        let mut data = account_page(host, page).await?;
+        rows.append(data["accounts"].as_array_mut().ok_or_else(|| fault("账号列表格式无效"))?);
+        if data["hasMore"] == false {
             return Ok(json!({"accounts":rows}));
         }
     }
@@ -647,7 +668,7 @@ impl Manager {
                     job.step = "saving".into();
                     let result=async {
                         let latest=detail(host,&job.account_id).await?;
-                        recovery::unchanged(&latest, &current.snapshot, &current.snapshot["settings"])?;
+                        recovery::unchanged(host, &latest, &current.snapshot, &current.snapshot["settings"]).await?;
                         let callback=output["callbackUrl"].as_str().ok_or_else(||fault("协议回调格式无效"))?;
                         let done=admin(host,"POST","/api/admin/accounts/oauth/complete",Some(json!({"provider":"openai","flowId":current.flow,"callbackUrl":callback}))).await?;
                         if done["accountId"]!=job.account_id{return Err(fault("RS 写回账号与原账号不一致，请人工核对").into())}
@@ -853,7 +874,7 @@ impl Manager {
                 }
                 if job.kind == "logout" { return logout::start(&mut self.runtime, host, job).await }
                 let a=detail(host,&job.account_id).await?;
-                require_idle(&a)?;
+                require_idle(host, &a).await?;
                 if !notes_valid(&a){return Err(fault("备注须为与原账号邮箱一致的 邮箱----密码----2FA"))}
                 if job.selection_original_workspace_id.as_ref().is_some_and(|id| a["accountId"] != id.as_str())
                     || job.force_workspace_id.as_ref().is_some_and(|id| a["accountId"] == id.as_str())
@@ -923,7 +944,6 @@ async fn handle(
             return Err(fault("查询不能包含正文"));
         }
         return match call.request.path.as_str() {
-            "api/accounts" => rows(&call.host).await,
             "api/options" => importing::options(&call.host).await,
             "api/email-changes" => email_change::list(&call.host).await,
             "api/email-settings" => email_change::settings(&call.host, None).await,
@@ -1197,7 +1217,7 @@ async fn handle(
                 return Err(fault("工作区选择或原任务已变化，请重新检测"));
             }
             let account = detail(&call.host, &source.account_id).await?;
-            require_idle(&account)?;
+            require_idle(&call.host, &account).await?;
             let current_workspace_id = account["accountId"]
                 .as_str()
                 .filter(|id| !id.is_empty())
@@ -1253,7 +1273,7 @@ async fn handle(
                 return Err(fault("只能对没有候选工作区的最新失败任务执行退回 Free"));
             }
             let account = detail(&call.host, &source.account_id).await?;
-            require_idle(&account)?;
+            require_idle(&call.host, &account).await?;
             if account["userId"].as_str().is_none_or(str::is_empty) {
                 return Err(fault("原账号身份不完整，不能退回 Free"));
             }
@@ -1335,6 +1355,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             async move {
                 let result = if matches!(
                     call.request.path.as_str(),
+                    "api/accounts" | "api/account-page" | "api/queues" | "api/subscription"
+                ) {
+                    monitor::read(call).await
+                } else if matches!(
+                    call.request.path.as_str(),
                     "api/omnimail-check" | "api/omnimail-session"
                 ) {
                     omnimail::check(manager, call).await
@@ -1396,6 +1421,8 @@ mod tests {
             ("autoUseQuotaCredits", json!(true)),
             ("platformIcon", json!("example")),
             ("scheduleDuty", json!({})),
+            ("rpmLimit", json!(0)),
+            ("rpmLimit", json!(60)),
         ] {
             let mut changed = source.clone();
             changed[field] = value;
@@ -1405,9 +1432,9 @@ mod tests {
 
     #[test]
     fn idle_check_distinguishes_active_requests_from_unknown_capacity() {
-        assert!(require_idle(&json!({"capacity":{"usedSlots":0}})).is_ok());
+        assert!(require_free_capacity(&json!({"capacity":{"usedSlots":0}})).is_ok());
         for used in [1, 20, u64::MAX] {
-            let error = require_idle(&json!({"capacity":{"usedSlots":used}})).unwrap_err();
+            let error = require_free_capacity(&json!({"capacity":{"usedSlots":used}})).unwrap_err();
             assert!(error.message.contains(&format!("{used} 个在途请求")));
             assert!(!error.message.contains("无法读取"));
         }
@@ -1420,7 +1447,7 @@ mod tests {
             json!({"capacity":{"usedSlots":-1}}),
             json!({"capacity":{"usedSlots":false}}),
         ] {
-            let error = require_idle(&account).unwrap_err();
+            let error = require_free_capacity(&account).unwrap_err();
             assert!(error.message.contains("无法读取账号实时并发状态"));
         }
     }

@@ -1,4 +1,4 @@
-//! Project the worker response into the two public OmniMail settings responses.
+//! 校验并提取 OmniMail 设置页可展示的字段
 use super::normalize_host;
 use crate::host::fault;
 use gateway_plugin_sdk::PluginFault;

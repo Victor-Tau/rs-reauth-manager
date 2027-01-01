@@ -46,6 +46,29 @@ try {
   check('Detailed log decoding preserves legacy tasks and rejects malformed or unbounded log records')
   handler = () => json({ accounts: [] }, 200, ' Application/JSON ; charset=utf-8')
   assert.deepEqual(await api.accounts(), { accounts: [] }); assert.deepEqual(calls.at(-1), { method: 'GET', path: 'api/accounts' }); check('Public bridge GET has no JSON declaration or body, MIME normalization matches workbench')
+  handler = input => input.path === 'api/accounts' ? json({ accounts: [], hasMore: true }) : json({ accounts: [grouped], hasMore: false })
+  assert.deepEqual(await api.accounts(), { accounts: [grouped] })
+  assert.equal(calls.at(-1).path, 'api/account-page')
+  assert.deepEqual(JSON.parse(calls.at(-1).body), { page: 2 })
+  handler = () => json({ accounts: [grouped], hasMore: true })
+  await assert.rejects(api.accounts(), /列表已变化/)
+  check('Page reads continue through filtered pages and reject duplicates')
+  const { queues, subscription } = await server.ssrLoadModule('/src/api/modules/monitor.ts')
+  const { queueLabel } = await server.ssrLoadModule('/src/useQueues.ts')
+  const pool = { inFlight: 0, waiting: 0 }
+  const row = { accountId: 'fixture', ordinary: pool, reserved: { inFlight: null, waiting: 0 } }
+  handler = () => json({ accounts: [row], observedAt: 1 })
+  assert.equal(queueLabel((await queues(['fixture'])).rows.get('fixture')), '队列未知')
+  await assert.rejects(queues(['different']), /队列数据无效/)
+  row.reserved.inFlight = 1
+  assert.equal(queueLabel(row), '使用中')
+  row.reserved.inFlight = -1
+  await assert.rejects(queues(['fixture']), /队列数据无效/)
+  handler = () => json({ subscription: null })
+  assert.equal(await subscription('fixture'), null)
+  handler = () => json({ subscription: { isActive: 'true' } })
+  await assert.rejects(subscription('fixture'), /订阅数据无效/)
+  check('Queue and subscription diagnostics reject malformed results and preserve unknown counts')
   handler = () => json({ jobs: [] })
   handler = () => json({ enabled: false })
   const defaults = { enableAfterReauth: false, enableAfterLogoutReauth: false, enableAfterReviewReauth: false, enableAfterFreeFallback: false, enableAfterWorkspaceChange: false }

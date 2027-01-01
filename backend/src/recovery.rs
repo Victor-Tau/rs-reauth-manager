@@ -129,8 +129,8 @@ impl From<PluginFault> for WriteError {
 }
 
 // 仅在写入前识别版本前进，配置变化、版本回退、写入或读回错误都要人工核对
-pub fn unchanged(a: &Value, snapshot: &Value, expected: &Value) -> Result<(), WriteError> {
-    require_idle(a)?;
+pub async fn unchanged(host: &HostClient, a: &Value, snapshot: &Value, expected: &Value) -> Result<(), WriteError> {
+    require_idle(host, a).await?;
     if settings(a) != *expected {
         return Err(fault("登录期间账号配置发生变化，已停止写回，请核对账号").into());
     }
@@ -221,7 +221,7 @@ pub async fn commit(
     let (identity, access) = validate(output, &snapshot["settings"])?;
     let current = detail(host, id).await?;
     let same_workspace = output["event"] == "original_workspace";
-    let credential = match unchanged(&current, snapshot, &snapshot["settings"]) {
+    let credential = match unchanged(host, &current, snapshot, &snapshot["settings"]).await {
         Ok(()) => read_credential(host, id).await?,
         Err(conflict @ WriteError::RevisionAdvanced { to, .. })
             if same_workspace
@@ -304,7 +304,7 @@ pub async fn commit(
     }
     if Some(credential.credential_revision) != snapshot["credentialRevision"].as_u64() {
         // get_runtime 与 get 之间也可能发生刷新，再次读取配置，不能仅凭单次不一致重试
-        unchanged(&detail(host, id).await?, snapshot, original)?;
+        unchanged(host, &detail(host, id).await?, snapshot, original).await?;
         return Err(fault("宿主返回的凭据版本不一致，未提交凭据").into());
     }
     let update_principal = !same_workspace || principal_subject.is_none();
@@ -326,7 +326,7 @@ pub async fn commit(
     facts.access_token_expires_at_ms = access["exp"].as_i64().and_then(|exp| exp.checked_mul(1000));
     facts.next_refresh_at_ms = None;
     // 读取凭据后再次校验，先停止调度再变更工作区身份
-    unchanged(&detail(host, id).await?, snapshot, original)?;
+    unchanged(host, &detail(host, id).await?, snapshot, original).await?;
     if !same_workspace && original["enabled"] != false {
         admin(
             host,
@@ -344,7 +344,7 @@ pub async fn commit(
     let before = detail(host, id)
         .await
         .map_err(|_| fault("提交前读取账号状态失败，尚未提交工作区授权，请核对账号"))?;
-    unchanged(&before, snapshot, &expected)?;
+    unchanged(host, &before, snapshot, &expected).await?;
     if facts.name.trim().is_empty() {
         // CPR 的 host.auth.save 要求名称非空且最多 200 字节
         facts.name = facts

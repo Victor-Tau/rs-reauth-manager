@@ -116,8 +116,8 @@ onMounted(load)
   <ZCard as="div" class="settings-card" title="OmniMail 邮箱 API">
     <div class="settings-fields">
       <div class="form-grid">
-        <label class="field-label">API 地址<ZInput v-model="address" aria-label="OmniMail API 地址" :maxlength="270" placeholder="https://mail.example.com/api" :disabled="disabled" /><small>可填写站点或 /api 地址，仅支持公网 HTTPS 站点。</small></label>
-        <label class="field-label">请求超时（秒）<ZInput v-model="seconds" type="number" min="2" max="10" aria-label="OmniMail 请求超时" :disabled="disabled" /><small>2–10 秒，默认 5 秒。</small></label>
+        <label class="field-label">API 地址<ZInput v-model="address" aria-label="OmniMail API 地址" :maxlength="270" placeholder="https://mail.example.com/api" :disabled="disabled" /><small>可填写站点或 /api 地址，仅支持公网 HTTPS 站点</small></label>
+        <label class="field-label">请求超时（秒）<ZInput v-model="seconds" type="number" min="2" max="10" aria-label="OmniMail 请求超时" :disabled="disabled" /><small>2–10 秒，默认 5 秒</small></label>
       </div>
       <div class="form-actions">
         <ZButton :disabled="disabled" :loading="pending === 'test'" @click="execute('test')">测试连接</ZButton>
@@ -141,11 +141,11 @@ onMounted(load)
             <label class="field-label">MFA 验证码（如已启用）<ZInput v-model="mfaCode" aria-label="OmniMail MFA 验证码" type="password" autocomplete="one-time-code" :maxlength="128" :disabled="disabled || !endpoint" /></label>
           </div>
           <ZCheckbox v-model="remember" :disabled="disabled" label="保存授权，换绑时自动获取邮箱验证码" />
-          <small>仅加密保存刷新令牌，密码和 MFA 验证码不会保存。取消勾选仅查询域名，查询后撤销本次登录。</small>
+          <small>仅加密保存刷新令牌，密码和 MFA 验证码不会保存，取消勾选仅查询域名，查询后撤销本次登录</small>
         </template>
         <label v-else class="field-label">Access Token
           <ZInput v-model="token" type="password" autocomplete="new-password" :maxlength="1030" aria-label="OmniMail Access Token" placeholder="om_at_…" :disabled="disabled || !endpoint" />
-          <small>短期令牌仅用于本次查询，提交后清空，不保存。请勿填写邮箱密码或 Refresh Token。</small>
+          <small>短期令牌仅用于本次查询，提交后清空，不保存，请勿填写邮箱密码或 Refresh Token</small>
         </label>
         <div class="form-actions">
           <ZButton :loading="pending === 'domains'" :disabled="disabled || !endpoint || !canQuery" @click="execute('domains')">{{ auth === 'password' ? '登录并读取可用域名' : '读取可用域名' }}</ZButton>
@@ -156,7 +156,7 @@ onMounted(load)
         </label>
         <span v-else-if="domains" class="muted" role="status">当前账号没有可用的收件域名</span>
       </div>
-      <label class="field-label">收件域名<ZInput v-model="domain" :maxlength="254" aria-label="收件域名" placeholder="example.com" :disabled="disabled" /><small>可手动填写或从上方选择。保存后与换绑后缀同步，授权站点和收件域名匹配时自动填入验证码。</small></label>
+      <label class="field-label">收件域名<ZInput v-model="domain" :maxlength="254" aria-label="收件域名" placeholder="example.com" :disabled="disabled" /><small>可手动填写或从上方选择，保存后与换绑后缀同步，授权站点和收件域名匹配时自动填入验证码</small></label>
       <Notice v-if="error" tone="danger" role="alert">{{ error }}</Notice>
       <div class="form-actions">
         <ZButton v-if="ready" type="primary" :disabled="disabled" :loading="pending === 'save'" @click="execute('save')">保存邮箱配置</ZButton>
